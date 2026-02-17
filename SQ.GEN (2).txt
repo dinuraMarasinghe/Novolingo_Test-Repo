@@ -1,0 +1,194 @@
+      SUBROUTINE SQ.GEN.MSG
+$OPTIONS REALITY
+**** 6466 DDAV 16/09/96 **** 
+      INCLUDE DG-INCLUDES TCSTANDARD
+!      INCLUDE DG-INCLUDES DEFFUN.INCLUDES
+      INCLUDE INCLUDES QUOTE.COMMON
+*
+* This process does the following :-
+*
+* Author       : Andrew Fletcher
+* Date Written : 15/09/94
+*
+* AMENDMENTS
+*
+* Vers.     Job No.     Date     Progrmr     Comments
+* =====     =======     ====     =======     ========
+*  1.0       4269     15/09/94   AFLET       Created
+*            5589     14/11/95    GRH        Change to include new Product
+*                                            file and Opens
+*
+***************************************************************************************************************
+CONTROL:
+      GOSUB INITIAL.PROCESSING
+      GOSUB MAIN.PROCESSING
+      RETURN
+*
+***************************************************************************************************************
+INITIAL.PROCESSING:
+      GOSUB INITIALISE
+      GOSUB OPEN.FILES
+      GOSUB READ.SCREEN
+      GOSUB BUILD.SEL.BAR
+      RETURN
+*
+***************************************************************************************************************
+INITIALISE:
+      PROMPT ''
+      TODAY = OCONV(DATE(),'D2/')
+      MAIN.CONTROL = ''
+!      PORT = SYSTEM(18) 'R%3'
+      FIELD.NO = 0
+      END.OF.SCREEN = ''
+      PROGRAM.NAME = 'SQ.GEN.MSG'
+!      DG.PROGRAM.NAME = 'SQ.GEN.MSG'
+**!!** '6466' **!!**       EQUATE AM TO CHAR(254), VM TO CHAR(253), SVM TO CHAR(252)
+      MESSAGE = ''
+      MESSAGE.ORG = ''
+      RETURN
+*
+***************************************************************************************************************
+OPEN.FILES:
+!      OPEN 'SCREENS' TO SCREENS.FV ELSE
+!         DATA PROGRAM.NAME : " CANNOT OPEN FILE SCREENS"
+!         CHAIN "SY.FATAL.ERROR"
+!      END
+!      OPEN 'TERMWORK' TO TERMWORK.FV ELSE
+!         DATA PROGRAM.NAME : " CANNOT OPEN FILE TERMWORK"
+!         CHAIN "SY.FATAL.ERROR"
+!      END
+!      OPEN 'SY.PARAMS' TO SY.PARAMS.FV ELSE
+!         DATA PROGRAM.NAME : " CANNOT OPEN FILE SY.PARAMS"
+!         CHAIN "SY.FATAL.ERROR"
+!      END
+!      OPEN 'QUOTE-PARAMS' TO QUOTE.PARAMS.FV ELSE
+!         DATA PROGRAM.NAME : " CANNOT OPEN FILE QUOTE-PARAMS"
+!         CHAIN "SY.FATAL.ERROR"
+!      END
+!      OPEN 'BRN-DETAIL' TO BRN.DETAIL.FV ELSE
+!         DATA PROGRAM.NAME : " CANNOT OPEN FILE BRN-DETAIL"
+!         CHAIN "SY.FATAL.ERROR"
+!      END
+      ERR=''
+      ACCOUNT.NAME = OCONV(@WHO,'MCU')
+
+      INCLUDE INCLUDES OPEN.FILE.SCREENS
+      INCLUDE INCLUDES OPEN.FILE.SY.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.TERMWORK
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.BRN.DETAIL
+
+      IF ERR NE '' THEN
+         DATA 'ERROR OPENING ':ERR
+!         TRANS.ACTION = 'A'
+!         DG.TRANS.FLAG = ''
+!         GOSUB DG.TRANS.BOUND
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      INCLUDE INCLUDES BUILD.TOP.RIGHT
+      RETURN
+*
+***************************************************************************************************************
+READ.SCREEN:
+      SCREEN.NAME = "$":PROGRAM.NAME
+      READ SCREEN FROM SCREENS.FV,SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SCREEN ITEM ":SCREEN.NAME
+         CHAIN "SY.FATAL.ERROR"
+      END
+      SCREEN = SCREEN:TOP.RIGHT:@(1,0):TODAY
+      RETURN
+*
+***************************************************************************************************************
+*Read the branch number from users termwork record, get the branch name and finally read the branches message
+READ.BRANCH.MSG:
+      READV BRANCH.NO FROM TERMWORK.FV,PORT,2 ELSE
+         DATA PROGRAM.NAME : " CANNOT READ BRANCH NUMBER"
+         CHAIN "SY.FATAL.ERROR"
+      END
+      READV BRANCH.DESC FROM BRN.DETAIL.FV,BRANCH.NO,5 ELSE
+         DATA PROGRAM.NAME : " CANNOT READ BRANCH DETAILS"
+         CHAIN "SY.FATAL.ERROR"
+      END
+      READU MESSAGE FROM QUOTE.PARAMS.FV,BRANCH.NO:'|GENERAL.MESSAGE' ELSE MESSAGE = ''
+      RETURN
+***************************************************************************************************************
+BUILD.SEL.BAR:
+      SEL.WORDS = 'File':VM:'Amend':VM:'Delete'
+      SEL.ABBRV = 'F':VM:'A':VM:'D'
+      SEL.RTNS = 'F':VM:'A':VM:'D'
+      SEL.HELP = 'File changes'
+      SEL.HELP<1,2> = 'Change the above text'
+      SEL.HELP<1,3> = 'Delete the above text'
+      RETURN
+
+***************************************************************************************************************
+MAIN.PROCESSING:
+
+      GOSUB READ.BRANCH.MSG
+      GOSUB DISPLAY.SCREEN
+      LOOP UNTIL END.OF.SCREEN DO
+         BEGIN CASE
+            CASE MAIN.CONTROL = '.' AND FIELD.NO = 1
+               FIELD.NO = 0
+            CASE MAIN.CONTROL = '/'
+               IF FIELD.NO=1 THEN
+                  FIELD.NO=0
+               END ELSE
+                  FIELD.NO=1
+               END
+            CASE MAIN.CONTROL = '<' ; FIELD.NO = FIELD.NO - 1
+            CASE MAIN.CONTROL = '>' ; FIELD.NO = FIELD.NO + 1
+            CASE 1 ; FIELD.NO = FIELD.NO + 1
+         END CASE
+         BEGIN CASE
+            CASE FIELD.NO = 0 ; END.OF.SCREEN = 1
+            CASE FIELD.NO = 1 ; GOSUB EDITOR
+            CASE FIELD.NO = 2 ; GOSUB SELECTION.BAR
+            CASE 1 ; END.OF.SCREEN = 1
+         END CASE
+      REPEAT
+      RETURN
+
+***************************************************************************************************************
+DISPLAY.SCREEN:
+      CRT SCREEN
+      CALL DSPLY.BOX(0,5,80,12,'',SY.PARAMS.FV,TERMWORK.FV)
+      CRT.VAR = @(25,2):BRANCH.NO:'    ':BRANCH.DESC ; CRT CRT.VAR
+      RETURN
+***************************************************************************************************************
+SELECTION.BAR:
+      DONE = ''
+      UNIV.START = 1
+      LOOP UNTIL DONE
+         CALL LINE.SELECTION(0,22,VAR,UNIV.START,SEL.WORDS,SEL.ABBRV,SEL.RTNS,SEL.HELP,'|',CTL,'','','','','','')
+         BEGIN CASE
+            CASE VAR = 'F' ; WRITE MESSAGE TO QUOTE.PARAMS.FV,BRANCH.NO:'|GENERAL.MESSAGE' ; DONE = 1
+            CASE VAR = 'A' ; GOSUB EDITOR
+            CASE VAR = 'D' ; GOSUB DELETE.MSG
+         END CASE
+      REPEAT
+      RETURN
+***************************************************************************************************************
+EDITOR:
+      CTL = ''
+      CALL TEXT.EDIT(0,6,76,10,MESSAGE,76,10,'Y',CTL,1,'','','','','')
+      RETURN
+***************************************************************************************************************
+DELETE.MSG:
+      YN = ''
+      HLP = 'Enter Y to erase the message or N to keep it'
+      CRT.VAR = @(1,20):"Are you sure :" ; CRT CRT.VAR
+      LOOP UNTIL YN = 'Y' OR YN = 'N'
+         CALL INP(16,20,YN,1,'','','1A',1,0,0,CTL,HLP,'')
+      REPEAT
+      CRT.VAR = @(1,20):SPACE(20) ; CRT CRT.VAR
+      IF YN = 'Y' THEN
+         MESSAGE = ''
+         CALL CLEAR.BOX(2,7,75,10)
+      END
+      RETURN
+***************************************************************************************************************
+      INCLUDE INCLUDES TRANS.BOUNDS
+   END

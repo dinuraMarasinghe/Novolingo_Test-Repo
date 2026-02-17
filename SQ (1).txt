@@ -1,0 +1,1481 @@
+      SUBROUTINE SQ.CLOSE(FROM.CONVERT,FROM.HEADER,SPARE3)
+      PROGRAM.NAME="SQ.CLOSE"
+TPVERDATA=''
+TPVERDATA := 'TPVERSION=000000007;'
+TPVERDATA := 'TPVERSTAMP=1783873803;'
+TPVERDATA := 'TPVERDESC=;'
+TPVERDATA := 'TPRELEASE=000022940;'
+TPVERDATA := 'TPCOMMENT=;'
+TPVERDATA := 'TPRELEASEID=15733.17;'
+
+*******************************************************************************
+*  Sales Quotes - Quote Closure
+*  Closes sales quote either with or without screen input
+*  If FROM.CONVERT = "Y" then do not allow input
+*  If FROM.HEADER = "Y" allow user input of closure details
+*  Otherwise prompt for quote
+*******************************************************************************
+* Author       :  Matt Greaves
+* Date Written :  18th November 1993
+*
+* Job #     Date    Inits Comments
+* =====    ======== ===== ========
+* 14151r3  28/06/10 rcott Bug fix - update to QUOTE-XREF-BRN
+* 14293r1  22/07/10 mruoc Remove quote lines from pricing history when a
+*                         quote is closed
+* 14320r29 09/11/10 VRAMA Displaying the reason codes based on brand
+*                         specific.
+* 14573r13 27/07/11 MPORA Brand Check Function(FUNC.BRAND.CHECK) to
+*                         validate brands. For adding new brands,
+*                         brand should be appended in BRAND-CHECK
+*                         record having program name as the key
+* 14491r15 20/07/11 SCHID Enhanced Quote Closure - additional info and
+*                         reason why
+* 15533r05 26/01/17 dmcdo PRB0005414 - Quotes xrefs issues
+* 15533r06 09/02/17 dmcdo PRB0005452 - Another bugfix for quote xrefs
+* 15572r36 12/06/18 brrob PRB0006339 - Error reduction - SQ.CLOSE
+* 15615r02 01/08/19 sgeor add call to SQ.CHECK.QUOTE.HDR.CHANGES for QuoteIt
+* 15717r43 17/11/22 keerr Replaced hard coded customer validation with dynamic
+* 15733r17 20/06/24 rhmic CSD-1087 QUOTE-CUST-HISTORY BI Extract - flag records
+*                         for delta when created or changed.
+*******************************************************************************
+
+$OPTIONS REALITY
+$OPTIONS HEADER.DATE
+      INCLUDE INCLUDES APP.DEFFUN.INCLUDES
+      INCLUDE DG-INCLUDES TCSTANDARD
+      INCLUDE INCLUDES MASKS.COMMON
+
+***********
+* EQUATES *
+***********
+
+      EQU TRUE TO 1
+      EQU FALSE TO 0
+      EQU NULL TO ""
+      EQU EOL TO CLEOL
+
+***********************
+* SPECIFIC FILE OPENS *
+***********************
+
+      ERR = ''
+      ACCOUNT.NAME = OCONV(@WHO,'MCU')
+
+      INCLUDE INCLUDES OPEN.FILE.SY.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.TERMWORK
+      INCLUDE INCLUDES OPEN.FILE.SCREENS
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.CLOSE.REASON
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.HEADER
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.LINE
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.CUST.HISTORY
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.WORKFILE
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.STATUS
+      INCLUDE INCLUDES OPEN.FILE.SQ.CUST.PRODUCT.XREF
+      INCLUDE INCLUDES OPEN.FILE.BRN.DETAIL
+      INCLUDE INCLUDES OPEN.FILE.BRANCH.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.WS.QUOTE.CHANGES
+      INCLUDE INCLUDES OPEN.FILE.CM.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.OS.SB.INDEX.UPDATES
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.CLOSE.REASON.WHY
+
+      IF ERR NE '' THEN
+         DATA PROGRAM.NAME:" CANNOT OPEN FILES : ":ERR
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+************
+* INCLUDES *
+************
+
+      INCLUDE INCLUDES EQU.QUOTE.HEADER
+      INCLUDE INCLUDES EQU.QUOTE.LINE
+      INCLUDE INCLUDES EQU.QUOTE.CUST.HISTORY
+      INCLUDE INCLUDES EQU.SQ.CUST.PRODUCT.XREF.DIM
+      INCLUDE INCLUDES EQU.BRANCH.PARAMS.BRANCH.DIM
+      INCLUDE INCLUDES EQU.POS.CUSTOMER.REC.EPOS
+      INCLUDE INCLUDES EQU.BRN.DETAIL.DIM
+      INCLUDE INCLUDES QUOTE.COMMON
+      INCLUDE INCLUDES GETPRICE.COMMON
+      INCLUDE INCLUDES EQU.TERMWORK.REC
+      INCLUDE INCLUDES BUILD.TOP.RIGHT
+      INCLUDE INCLUDES EQU.OS.SB.INDEX.UPDATES.DIM
+      INCLUDE INCLUDES EQU.QUOTE.CLOSE.REASON.WHY.DIM
+
+      GOSUB MAIN.PROG
+
+      CRT CURSOR.ON:
+
+      RETURN
+
+**********
+MAIN.PROG:
+**********
+
+      GOSUB INITIALISATION
+      CRT CURSOR.OFF:
+      BEGIN CASE
+         CASE FROM.CONVERT = "Y"
+            MATBUILD OLD.QTE.HDR.REC FROM QTE.HDR.REC
+
+            IF QH.ORD.VALUE GE QH.TOTAL.VALUE THEN
+               CLOSE.CODE = "CMP"
+            END ELSE
+               CLOSE.CODE = "PRT"
+            END
+            READ CLOSE.REC FROM QUOTE.CLOSE.REASON.FV,CLOSE.CODE THEN
+               CLOSE.DESC = CLOSE.REC<1>
+               CLOSE.QUOTE.WON = CLOSE.REC<3>
+            END ELSE
+               CLOSE.REC = ''
+               CLOSE.DESC = ''
+               CLOSE.QUOTE.WON = ""
+            END
+            CLOSE.TEXT = 'Closed in convert'
+         CASE FROM.HEADER = "Y"
+            GOSUB SET.UP.SEL.LINE
+            GOSUB READ.IN.SCREEN
+            GOSUB RE.DO.SCREEN
+            GOSUB CHANGE.DETAILS
+
+            IF NOT(ERROR) THEN
+               LOOP UNTIL EXIT.FLAG DO
+                  GOSUB DO.LINE.SELECTION.AND.ACTION
+               REPEAT
+            END
+
+         CASE TRUE
+            MAT QTE.HDR.REC = ''
+            GOSUB SET.UP.SEL.LINE
+            GOSUB READ.IN.SCREEN
+            GOSUB RE.DO.SCREEN
+            GOSUB CHANGE.DETAILS
+
+            IF NOT(ERROR) THEN
+               LOOP UNTIL EXIT.FLAG DO
+                  GOSUB DO.LINE.SELECTION.AND.ACTION
+               REPEAT
+            END
+
+      END CASE
+
+      IF NOT(ERROR) THEN
+
+         CALL SQ.UPDATE.ALL.XREFS('DELETE',MAT QTE.HDR.REC,QUOTE.NUMBER)
+
+         GOSUB START.TRANS
+
+         IF ALLOW.SWAP THEN GOSUB UPDATE.QUOTE.LINK.FILE
+
+         CALL SQ.CLOSE.ANALYSIS(CLOSE.QUOTE.WON)
+
+         GOSUB UPDATE.CUST.HISTORY
+
+         GOSUB REMOVE.FROM.WORKFILE
+
+         GOSUB REMOVE.FROM.CUST.PRODUCT.XREF
+
+         GOSUB UPDATE.STATUS.AND.WRITE
+
+         GOSUB REMOVE.FROM.AUTH.REQ
+
+         GOSUB REMOVE.FROM.PRICING.HISTORY
+
+         GOSUB END.TRANS
+
+         CALL SQ.UPDATE.ALL.XREFS('ADD',MAT QTE.HDR.REC,QUOTE.NUMBER)
+
+         IF QH.SB.QUOTE = "Y" AND TRIM(QH.SB.REFERENCE) THEN
+            GOSUB UPDATE.SELF.BUILD.INDEXES
+         END
+
+      END
+
+      RETURN
+
+***************
+INITIALISATION:
+***************
+
+      INCLUDE INCLUDES BUILD.TOP.RIGHT
+      FIELD.NO = 0
+      CLOSE.QUOTE.WON = ""
+      EXIT.FLAG = FALSE
+      INT.TODAY = DATE()
+      EXT.TODAY = OCONV(INT.TODAY,'D2/')
+
+      ERROR = FALSE
+      CTL = ''
+      SEL.POS = 1
+      ACTIVATE = "Y"
+      CLOSE.CODE = ''
+      CLOSE.DESC = ''
+      CLOSE.TEXT = ''
+
+      READV SB.OFFICE.MACHINE FROM CM.PARAMS.FV, "SB.OFFICE.MACHINE",2 ELSE
+         SB.OFFICE.MACHINE = ""
+      END
+      READV THIS.MACHINE FROM SY.PARAMS.FV, "SY.MACHINE", 3 ELSE
+         THIS.MACHINE = ""
+      END
+
+      ALLOW.SWAP = FALSE
+      READV BRN.BRAND FROM BRN.DETAIL.FV, TRM.BRN.CODE, 65 ELSE BRN.BRAND = ""
+      READ BMARX.BRANCHES.USING.SWAP FROM SY.PARAMS.FV,"BENCHMARX.BRANCHES.USING.SWAP" THEN
+         IF BMARX.BRANCHES.USING.SWAP<1> = "ALL" THEN
+            ALLOW.SWAP = TRUE
+         END ELSE
+            LOCATE TRM.BRN.CODE IN BMARX.BRANCHES.USING.SWAP<1> SETTING DUMMY THEN
+               ALLOW.SWAP = TRUE
+            END
+         END
+      END
+      IF NOT(FUNC.BRAND.CHECK(BRN.BRAND[2,1],1,"","","","","")) THEN
+         ALLOW.SWAP = FALSE
+      END
+
+      MATREAD BRANCH.PARAMS.BRANCH.REC FROM BRANCH.PARAMS.FV,TRM.BRN.CODE ELSE
+         MAT BRANCH.PARAMS.BRANCH.REC = ""
+      END
+
+      POPUP.DEPTH = ''
+      ITEM.POS = ''
+      REASON.CODE.LIST = ''
+      OTHER.RSNS = FALSE
+      OTHER.RSNS.WHY = FALSE
+      POPUP.DEPTH.1 = ''
+      REASON.CODE.WHY.LIST = ''
+      XPOS = ''
+      YPOS = ''
+      XPOS1 = ''
+      YPOS1 = ''
+      YPOS.CLEAR = ''
+      REASON.WHY = ''
+      CLOSE.TEXT.WHY = ''
+      CLOSE.CODE.READ = FALSE
+      CLOSE.REC = ''
+
+      RETURN
+
+****************
+SET.UP.SEL.LINE:
+****************
+
+      CHOICE = ''
+      SEL.DELIM = "Þ"
+
+      SEL.WORDS = "File":VM:"Change":VM:"Quit without closing"
+      SEL.ABBRV = "F":VM:"C":VM:"Q"
+      SEL.RTNS = "EXIT":VM:"CHANGE":VM:"QUIT"
+      SEL.HELP = 'Exit closing quote'
+      SEL.HELP<1,2> = 'Change closure details'
+      SEL.HELP<1,3> = 'Quit without closing quote'
+      SEL.NUM.PROMPT = ''
+
+      RETURN
+
+***************
+READ.IN.SCREEN:
+***************
+
+      SCREEN.NAME = "$SQ.CLOSE"
+      READ SCREEN1 FROM SCREENS.FV,SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SCREEN ITEM ":SCREEN.NAME
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      PART.SCREEN.NAME = "%SQ.CLOSE"
+      READ SCREEN.PARTS FROM SCREENS.FV,PART.SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SCREEN ITEM ":SCREEN.NAME
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      RETURN
+
+*************
+RE.DO.SCREEN:
+*************
+
+      CRT CLS
+      CRT.VAR = SCREEN1:@(1,0):EXT.TODAY:TOP.RIGHT ; CRT CRT.VAR:
+      GOSUB REDISPLAY.TOP.BIT
+
+      RETURN
+
+*****************************
+DO.LINE.SELECTION.AND.ACTION:
+*****************************
+
+      INPUT.OK = FALSE
+      LOOP UNTIL INPUT.OK DO
+
+         CRT CURSOR.ON:
+         CALL LINE.SELECTION(0,22,CHOICE,SEL.POS,SEL.WORDS,SEL.ABBRV,SEL.RTNS,SEL.HELP,SEL.DELIM,CTL,"","",SEL.NUM.PROMPT,ACTIVATE,"","")
+         CRT CURSOR.OFF:
+
+         BEGIN CASE
+            CASE CHOICE = "EXIT"
+               GOSUB CHECK.CLOSE
+               INPUT.OK = TRUE
+               EXIT.FLAG = TRUE
+               FROM.HEADER = "CLOSED"
+
+            CASE CHOICE = "CHANGE"
+               GOSUB CHANGE.DETAILS
+               SEL.POS = 1
+
+            CASE CHOICE = "QUIT"
+               ERROR = TRUE
+               INPUT.OK = TRUE
+               EXIT.FLAG = TRUE
+
+            CASE 1
+               SEL.POS = 1
+
+         END CASE
+
+      REPEAT
+
+      RETURN
+
+***************
+CHANGE.DETAILS:
+***************
+
+      FIELD.NO = 0
+      CTL = ''
+      CHANGE.COMPLETE = FALSE
+      OTHER.RSNS = FALSE
+      OTHER.RSNS.WHY = FALSE
+      LOOP UNTIL CHANGE.COMPLETE DO
+         BEGIN CASE
+            CASE CTL = '/'
+               IF FROM.HEADER = "Y" THEN
+                  BEGIN CASE
+                     CASE FIELD.NO GT 2
+                        FIELD.NO = 2
+                     CASE FIELD.NO = 2
+                        ERROR = TRUE
+                        INPUT.OK = TRUE
+                        EXIT.FLAG = TRUE
+                        FIELD.NO = 0
+                  END CASE
+               END ELSE
+                  BEGIN CASE
+                     CASE FIELD.NO NE 1
+                        FIELD.NO = 1
+                     CASE FIELD.NO = 1
+                        FIELD.NO = 0
+                  END CASE
+               END
+
+            CASE CTL = '<' AND FROM.HEADER = "Y" AND FIELD.NO = 2
+               CALL ERR("CANNOT < HERE","")
+            CASE CTL = '<'
+               BEGIN CASE
+                  CASE OTHER.RSNS AND OTHER.RSNS.WHY
+                     FIELD.NO = FIELD.NO - 1
+                  CASE OTHER.RSNS
+                     FIELD.NO = FIELD.NO - 2
+                  CASE 1
+                     FIELD.NO = FIELD.NO - 1
+               END CASE
+            CASE CTL = '.' ; FIELD.NO = 999
+            CASE TRUE
+               BEGIN CASE
+                  CASE OTHER.RSNS AND OTHER.RSNS.WHY
+                     FIELD.NO = FIELD.NO + 1
+
+                  CASE OTHER.RSNS
+                     FIELD.NO = FIELD.NO + 2
+
+                  CASE 1
+                     FIELD.NO = FIELD.NO + 1
+               END CASE
+         END CASE
+
+         CTL = ''
+
+         BEGIN CASE
+            CASE FIELD.NO = 0 ; CTL = "<" ; CHANGE.COMPLETE = TRUE
+
+            CASE FIELD.NO = 1
+               IF FROM.HEADER = "Y" THEN
+
+                  IF QUOTE.NUMBER MATCHES '6X6N' THEN
+                     QUOTE.NUM = QUOTE.NUMBER[6,7]
+                  END ELSE
+                     QUOTE.NUM = QUOTE.NUMBER
+                  END
+                  CRT.VAR = @(13,1):QUOTE.NUM'L#7' ; CRT CRT.VAR
+
+               END ELSE
+                  GOSUB INP.QUOTE.NO
+               END
+
+            CASE FIELD.NO = 2
+               GOSUB INPUT.CLOSURE.REASON
+
+            CASE FIELD.NO = 3
+               GOSUB INPUT.ADDITIONAL.CLOSURE.TEXT
+
+            CASE FIELD.NO = 4
+               GOSUB INPUT.REASON.WHY
+
+            CASE FIELD.NO = 5
+               GOSUB INPUT.ADDITIONAL.CLOSURE.TEXT.WHY
+
+            CASE FIELD.NO > 5
+               CHANGE.COMPLETE = TRUE
+         END CASE
+      REPEAT
+
+      IF FROM.CONVERT # "Y" AND CHANGE.COMPLETE THEN
+         GOSUB UPDATE.CUST.HISTORY.INPUTS
+      END
+
+      RETURN
+
+*************
+INP.QUOTE.NO:
+*************
+
+      QUOTE.NO.INPUT.COMPLETE = FALSE
+      QUOTE.NO.HELP = "Enter quote number, @ to scan or '/' to exit"
+      OLD.NUMBER = QUOTE.NUMBER
+      QUOTE.NUMBER = QUOTE.NUMBER[6,7]
+      OTHER.RSNS = FALSE
+      OTHER.RSNS.WHY = FALSE
+
+      LOOP UNTIL QUOTE.NO.INPUT.COMPLETE DO
+         CTL = ''
+         MAT QTE.HDR.REC = ''
+
+         IF QUOTE.NUMBER MATCHES '6X6N' THEN
+            QUOTE.NUMBER = QUOTE.NUMBER[6,7]
+         END
+
+         CRT CURSOR.ON:
+         CALL INP(13,1,QUOTE.NUMBER,7,'','','0X',0,0,0,CTL,QUOTE.NO.HELP,0)
+         CRT CURSOR.OFF:
+
+         BEGIN CASE
+            CASE CTL = "/"
+               QUOTE.NO.INPUT.COMPLETE = TRUE
+               ERROR = TRUE
+               INPUT.COMPLETE = TRUE
+               CHANGE.COMPLETE = TRUE
+               INPUT.OK = TRUE
+               EXIT.FLAG = TRUE
+
+            CASE CTL = '@'
+               CRT CURSOR.ON:
+               CALL SQ.ACCESS(QUOTE.NUMBER,"",PROGRAM.NAME,"","","")
+               CRT CURSOR.OFF:
+               CRT CLS
+               CRT.VAR = SCREEN1:@(1,0):EXT.TODAY:TOP.RIGHT ; CRT CRT.VAR:
+               IF QUOTE.NUMBER MATCHES '1A6N' THEN
+                  RELEASE
+
+                  QUOTE.NUMBER = TRM.BRN.CODE:"|":QUOTE.NUMBER
+
+                  MATREADU QTE.HDR.REC FROM QUOTE.HEADER.FV,QUOTE.NUMBER LOCKED
+                     CALL ERR('UNABLE TO OPEN QUOTE. IT IS BEING USED BY PORT ' : STATUS() : ' - PRESS RETURN','')
+                  END THEN
+                     QUOTE.NO.INPUT.COMPLETE = TRUE
+                  END ELSE
+                     CALL ERR("QUOTE ":QUOTE.NUMBER:" DOES NOT EXIST","")
+                  END
+               END
+
+            CASE CTL NE NULL
+               CALL ERR("OPTIONS: A QUOTE NUMBER, @, / ...... <RTN>","")
+
+            CASE QUOTE.NUMBER MATCHES '1A6N'
+               RELEASE
+               QUOTE.NUMBER = TRM.BRN.CODE:"|":QUOTE.NUMBER
+               MATREADU QTE.HDR.REC FROM QUOTE.HEADER.FV,QUOTE.NUMBER LOCKED
+                  CALL ERR('UNABLE TO OPEN QUOTE. IT IS BEING USED BY PORT ' : STATUS() : ' - PRESS RETURN','')
+               END THEN
+                  QUOTE.NO.INPUT.COMPLETE = TRUE
+               END ELSE
+                  CALL ERR("QUOTE ":QUOTE.NUMBER:" DOES NOT EXIST","")
+               END
+            CASE 1
+               CALL ERR("OPTIONS: A QUOTE NUMBER, @, / ...... <RTN>","")
+         END CASE
+
+      REPEAT
+      IF CTL NE "/" THEN
+         IF QUOTE.NUMBER MATCHES '1A6N' THEN
+            QUOTE.NUMBER = TRM.BRN.CODE:"|":QUOTE.NUMBER
+         END
+
+         MATBUILD OLD.QTE.HDR.REC FROM QTE.HDR.REC
+
+         GOSUB REDISPLAY.TOP.BIT
+
+         IF QUOTE.NUMBER NE OLD.NUMBER THEN
+
+            CLOSE.CODE = ''
+            CRT.VAR = @(28,5):EOL ; CRT CRT.VAR
+            CLOSE.DESC = ''
+            CLOSE.TEXT = ''
+            CRT.VAR = @(28,7):EOL ; CRT CRT.VAR
+            FOR LNE.NBR = 6 TO 11
+               CALL TPCRT(0,LNE.NBR,SPACE(79),'','','','','','')
+            NEXT LNE.NBR
+            REASON.WHY = ''
+            CLOSE.TEXT.WHY = ''
+            CALL TPCRT(28,9,EOL,'','','','','','')
+            CALL TPCRT(28,11,EOL,'','','','','','')
+
+            IF QH.RETN.DTE GT INT.TODAY THEN
+               CALL ERR("WARNING: QUOTE WAS SUPPOSED TO BE KEPT UNTIL ": OCONV(QH.RETN.DTE,'D2/'):" .... <RTN>","")
+            END
+
+            BEGIN CASE
+               CASE QH.ORD.VALUE GE QH.TOTAL.VALUE
+                  CLOSE.CODE = "CMP"
+               CASE (QH.ORD.VALUE LT QH.TOTAL.VALUE) AND (QH.ORD.VALUE GT 0)
+                  CLOSE.CODE = "PRT"
+            END CASE
+
+         END
+      END
+
+      RETURN
+
+*********************
+INPUT.CLOSURE.REASON:
+*********************
+
+      POPUP.FLAG = FALSE
+      FINISH.FLAG = FALSE
+      OTHER.RSNS = FALSE
+      OTHER.RSNS.WHY = FALSE
+      INPUT.COMPLETE = FALSE
+      CLOSE.REASON.HELP = "Please enter closure reason or '@' to scan"
+      LOOP UNTIL INPUT.COMPLETE DO
+         OLD.VAR = CLOSE.CODE
+         CRT CURSOR.ON:
+         CALL INP(28,5,CLOSE.CODE,3,'L#3','','0X',1,0,0,CTL,CLOSE.REASON.HELP,0)
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CTL = '<'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL = '/'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL = '@'
+               POPUP.FLAG = TRUE
+               FINISH.FLAG = FALSE
+               GOSUB SCAN.FOR.REASON
+
+               IF RTN.VAR # '' THEN
+                  CLOSE.CODE = RTN.VAR
+                  CRT.VAR = @(28,5):CLOSE.CODE'L#3' ; CRT CRT.VAR
+                  CALL TPCRT(56,5,SPACE(30),'','','','','','')
+                  READ CLOSE.REC FROM QUOTE.CLOSE.REASON.FV,CLOSE.CODE THEN
+                     CLOSE.CODE.READ = TRUE
+                     CLOSE.DESC = CLOSE.REC<1>
+                     CLOSE.USE = CLOSE.REC<2>
+                     CLOSE.QUOTE.WON = CLOSE.REC<3>
+                     IF CLOSE.USE = "Y" THEN
+                        GOSUB CHECK.REASON
+                        IF REASON.OK THEN
+                           INPUT.COMPLETE = TRUE
+                           CRT.VAR = @(33,5):CLOSE.DESC'L#25' ; CRT CRT.VAR
+                           GOSUB DECIDE.FIELD
+                        END ELSE
+                           CLOSE.CODE = ''
+                           CLOSE.DESC = ''
+                           CRT.VAR = @(33,5):EOL ; CRT CRT.VAR
+                        END
+                     END ELSE
+                        CRT.VAR = @(33,5):CLOSE.DESC'L#25' ; CRT CRT.VAR
+                        CALL ERR("CLOSURE REASON ":CLOSE.CODE:" CANNOT BE USED","")
+                        CLOSE.CODE = OLD.VAR
+                        CRT.VAR = @(33,5):EOL ; CRT CRT.VAR
+                     END
+                  END ELSE
+                     CALL ERR("CLOSURE REASON ":CLOSE.CODE:" DOES NOT EXIST","")
+                     CLOSE.CODE = OLD.VAR
+                  END
+               END ELSE
+                  CALL TPCRT (28,5,CLOSE.CODE'L#3','','','','','','')
+                  FINISH.FLAG = TRUE
+                  IF CLOSE.CODE.READ THEN
+                     GOSUB DECIDE.FIELD
+                  END
+               END
+
+            CASE CTL NE NULL
+               CALL ERR("OPTIONS: A CLOSURE REASON, '@', '<', OR '/' ...... <RTN>","")
+               CLOSE.CODE = OLD.VAR
+
+            CASE 1
+               POPUP.FLAG = FALSE
+               FINISH.FLAG = FALSE
+               READ CLOSE.REC FROM QUOTE.CLOSE.REASON.FV,CLOSE.CODE THEN
+                  CLOSE.CODE.READ = TRUE
+                  CLOSE.DESC = CLOSE.REC<1>
+                  CLOSE.USE = CLOSE.REC<2>
+                  CLOSE.QUOTE.WON = CLOSE.REC<3>
+                  IF CLOSE.USE = "Y" THEN
+                     GOSUB CHECK.REASON
+                     IF REASON.OK THEN
+                        INPUT.COMPLETE = TRUE
+                        CRT.VAR = @(33,5):CLOSE.DESC'L#25' ; CRT CRT.VAR
+                        GOSUB DECIDE.FIELD
+                     END ELSE
+                        CLOSE.CODE = ''
+                        CLOSE.DESC = ''
+                        CRT.VAR = @(33,5):EOL ; CRT CRT.VAR
+                     END
+                  END ELSE
+                     CRT.VAR = @(33,5):CLOSE.DESC'L#25' ; CRT CRT.VAR
+                     CALL ERR("CLOSURE REASON ":CLOSE.CODE:" CANNOT BE USED","")
+                     CLOSE.CODE = OLD.VAR
+                     CRT.VAR = @(33,5):EOL ; CRT CRT.VAR
+                  END
+               END ELSE
+                  CALL ERR("CLOSURE REASON ":CLOSE.CODE:" DOES NOT EXIST","")
+                  CLOSE.CODE = OLD.VAR
+               END
+
+         END CASE
+
+      REPEAT
+
+      RETURN
+
+********************
+SCAN.FOR.REASON.WHY:
+********************
+
+      RTN.VAR = ''
+
+      CALL TPCRT (9,5,TCDIM:'Reason Closed   :':NORMAL:CLOSE.CODE : '  ' : CLOSE.DESC,'','','','','','')
+      IF CLOSE.REC<5> = "Y" AND CLOSE.REC<6> = "Y" THEN
+         CALL TPCRT(9,7,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+         CALL TPCRT(28,7,CLOSE.TEXT'L#50','','','','','','')
+         CALL TPCRT(9,9,TCDIM :"..because of    :":NORMAL,'','','','','','')
+      END ELSE
+         CALL TPCRT(9,7,TCDIM :"..because of    :":NORMAL,'','','','','','')
+      END
+
+      SCAN.LIST = ''
+      STMT = 'SSELECT QUOTE-CLOSE-REASON-WHY'
+      PERFORM STMT CAPTURING OUTPUT SETTING ERRORS
+      LOOP WHILE READNEXT REASON.CODE.WHY DO
+         MATREAD QUOTE.CLOSE.REASON.WHY.REC FROM QUOTE.CLOSE.REASON.WHY.FV,REASON.CODE.WHY THEN
+            REASON.CODE.WHY.LIST<1,-1> = REASON.CODE.WHY
+            SCAN.LIST<1,-1> = QCRW.DESCRIPTION
+         END
+      REPEAT
+      HDR = " Description"
+      CRT CURSOR.ON:
+      REASON.WHY.COUNT = DCOUNT(SCAN.LIST<1>,@VM)
+      IF REASON.WHY.COUNT > 8 THEN
+         POPUP.DEPTH.1 = 8
+      END ELSE
+         POPUP.DEPTH.1 = REASON.WHY.COUNT
+      END
+      CALL DSPLY.LIST.NOFILE(XPOS,YPOS,POPUP.DEPTH.1,20,SCAN.LIST<1>,RTN.VAR,ITEM.POS,HDR,SY.PARAMS.FV,TERMWORK.FV,"")
+      CRT CURSOR.OFF:
+      IF RTN.VAR # "" THEN
+         RTN.VAR = REASON.CODE.WHY.LIST<1,ITEM.POS>
+      END
+
+      GOSUB CLEAR.BOX
+
+      IF QH.DIRECT.CALL.OFF # '' THEN
+         CALL TPCRT (28,4,"DIRECT CALL OFF QUOTE",'','','','','','')
+      END
+      IF QH.YARD.CALLOFF = 'Y' THEN
+         CALL TPCRT (28,4,"YARD CALL OFF QUOTE  ",'','','','','','')
+      END
+      CALL TPCRT (9,5,TCDIM:'Reason Closed   :':NORMAL:CLOSE.CODE : '  ' : CLOSE.DESC,'','','','','','')
+      IF CLOSE.REC<5> = "Y" AND CLOSE.REC<6> = "Y" THEN
+         CALL TPCRT(9,7,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+         CALL TPCRT(28,7,CLOSE.TEXT'L#50','','','','','','')
+         CALL TPCRT(9,9,TCDIM :"..because of    :":NORMAL,'','','','','','')
+      END ELSE
+         CALL TPCRT(9,7,TCDIM :"..because of    :":NORMAL,'','','','','','')
+      END
+
+      RETURN
+
+*************
+DECIDE.FIELD:
+*************
+
+      CALL CHECK.FUNCTION.ACCESS("ACCESS.ENHANCED.QUOTE.CLOSURE",FEATURE.ACCESS.ALLOWED)
+
+      BEGIN CASE
+
+         CASE CLOSE.REC<5> = "N" AND CLOSE.REC<6> = "N" OR (CLOSE.REC<5> = "" AND CLOSE.REC<6> = "")
+            IF OLD.VAR # CLOSE.CODE THEN
+               CLOSE.TEXT = ""
+            END
+            IF NOT(FINISH.FLAG) AND FEATURE.ACCESS.ALLOWED THEN
+               CHANGE.COMPLETE = TRUE
+            END
+            FOR LNE.NO = 6 TO 11
+               CALL TPCRT(0,LNE.NO,SPACE(79),'','','','','','')
+            NEXT LNE.NO
+
+         CASE CLOSE.REC<5> = "Y" AND CLOSE.REC<6> = "Y"
+            IF NOT(FINISH.FLAG) THEN
+               INPUT.COMPLETE = TRUE
+            END
+            IF OLD.VAR = CLOSE.CODE THEN
+               IF POPUP.FLAG THEN
+                  GOSUB REPAINTING.1
+               END ELSE
+                  IF NOT(OTHER.RSNS.WHY) THEN
+                     CALL TPCRT(0,13,SPACE(79),'','','','','','')
+                  END
+               END
+            END ELSE
+               GOSUB REPAINTING.1
+            END
+
+         CASE CLOSE.REC<5> = "Y" AND (CLOSE.REC<6> = "N" OR CLOSE.REC<6> = "")
+            IF NOT(FINISH.FLAG) THEN
+               INPUT.COMPLETE = TRUE
+            END
+            IF OLD.VAR = CLOSE.CODE THEN
+               IF POPUP.FLAG THEN
+                  GOSUB REPAINTING.1
+               END ELSE
+                  IF NOT(OTHER.RSNS.WHY) THEN
+                     CALL TPCRT(0,13,SPACE(79),'','','','','','')
+                  END
+               END
+            END ELSE
+               GOSUB REPAINTING.1
+            END
+
+         CASE (CLOSE.REC<5> = "N" OR CLOSE.REC<5> = "") AND CLOSE.REC<6> = "Y"
+            IF NOT(FINISH.FLAG) AND NOT(FEATURE.ACCESS.ALLOWED) THEN
+               OTHER.RSNS = FALSE
+               INPUT.COMPLETE = TRUE
+            END ELSE
+               OTHER.RSNS = TRUE
+               INPUT.COMPLETE = TRUE
+            END
+            IF OLD.VAR = CLOSE.CODE THEN
+               IF POPUP.FLAG THEN
+                  GOSUB REPAINTING.2
+               END ELSE
+                  IF NOT(OTHER.RSNS.WHY) THEN
+                     CALL TPCRT(0,13,SPACE(79),'','','','','','')
+                  END
+               END
+            END ELSE
+               GOSUB REPAINTING.2
+            END
+
+* If the backend attributes have been updated through the maintenance routine
+* no need of having CASE 1 statement
+         CASE 1
+            * Default
+            CHANGE.COMPLETE = TRUE
+            FOR LNE.NO = 6 TO 11
+               CALL TPCRT(0,LNE.NO,SPACE(79),'','','','','','')
+            NEXT LNE.NO
+
+      END CASE
+
+      RETURN
+
+*************
+REPAINTING.1:
+*************
+
+      IF OLD.VAR # CLOSE.CODE THEN
+         FOR LN.NO = 6 TO 11
+            CALL TPCRT(0,LN.NO,SPACE(79),'','','','','','')
+         NEXT LN.NO
+         CLOSE.TEXT = ""
+         REASON.WHY = ""
+         CLOSE.TEXT.WHY = ""
+      END ELSE
+         FOR LN.NO = 6 TO 11
+            CALL TPCRT(0,LN.NO,SPACE(79),'','','','','','')
+         NEXT LN.NO
+         CALL TPCRT(9,7,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+         CALL TPCRT(28,7,CLOSE.TEXT,'','','','','','')
+
+         IF REASON.WHY THEN
+            CALL TPCRT(9,9,TCDIM :"..because of    :":NORMAL,'','','','','','')
+            CALL TPCRT(28,9,REASON.WHY,'','','','','','')
+            MATREAD QUOTE.CLOSE.REASON.WHY.REC FROM QUOTE.CLOSE.REASON.WHY.FV,REASON.WHY THEN
+               CALL TPCRT(33,9,QCRW.DESCRIPTION'L#25','','','','','','')
+            END
+            IF QCRW.ADDITIONAL.INFO.REQD = "Y" THEN
+               CALL TPCRT(9,11,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+               CALL TPCRT(28,11,CLOSE.TEXT.WHY,'','','','','','')
+            END
+         END
+      END
+
+      RETURN
+
+*************
+REPAINTING.2:
+*************
+
+      IF OLD.VAR # CLOSE.CODE THEN
+         CLOSE.TEXT = ""
+         REASON.WHY = ""
+         CLOSE.TEXT.WHY = ""
+         FOR LN.NO = 6 TO 11
+            CALL TPCRT(0,LN.NO,SPACE(79),'','','','','','')
+         NEXT LN.NO
+
+      END ELSE
+         FOR LN.NO = 6 TO 11
+            CALL TPCRT(0,LN.NO,SPACE(79),'','','','','','')
+         NEXT LN.NO
+         IF REASON.WHY THEN
+            CALL TPCRT(9,7,TCDIM :"..because of    :":NORMAL,'','','','','','')
+            CALL TPCRT(28,7,REASON.WHY,'','','','','','')
+            MATREAD QUOTE.CLOSE.REASON.WHY.REC FROM QUOTE.CLOSE.REASON.WHY.FV,REASON.WHY THEN
+               CALL TPCRT(33,7,QCRW.DESCRIPTION'L#25','','','','','','')
+            END
+            IF QCRW.ADDITIONAL.INFO.REQD = "Y" THEN
+               CALL TPCRT(9,9,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+               CALL TPCRT(28,9,CLOSE.TEXT.WHY,'','','','','','')
+            END
+         END
+      END
+
+      RETURN
+
+***************
+DECIDE.FIELD.1:
+***************
+* Subroutine to decide which field it should go next
+
+      BEGIN CASE
+         CASE QCRW.ADDITIONAL.INFO.REQD = "Y"
+            INPUT.COMPLETE = TRUE
+            OTHER.RSNS.WHY = TRUE
+
+         CASE 1
+            YPOS.CLEAR = YPOS + 2
+            CALL TPCRT(9,YPOS.CLEAR,SPACE(50),'','','','','','')
+            CHANGE.COMPLETE = TRUE
+
+      END CASE
+
+      RETURN
+
+*************
+CHECK.REASON:
+*************
+
+      REASON.OK = FALSE
+
+      BEGIN CASE
+         CASE QH.ORD.VALUE GT 0 AND CLOSE.QUOTE.WON = "N"
+            CALL ERR("QUOTE CANNOT BE LOST - ORDER VALUE IS $":QH.ORD.VALUE'R2':" ...... <RTN>","")
+         CASE 1
+            REASON.OK = TRUE
+      END CASE
+
+      RETURN
+
+****************
+SCAN.FOR.REASON:
+****************
+
+      RTN.VAR = ''
+      SCAN.LIST = ''
+      STMT = 'SSELECT QUOTE-CLOSE-REASON WITH USE = "Y"'
+      PERFORM STMT CAPTURING OUTPUT SETTING ERRORS
+      LOOP WHILE READNEXT REASON.CODE DO
+         READ QTE.CLOSE.VALUES FROM QUOTE.CLOSE.REASON.FV,REASON.CODE THEN
+            IF QTE.CLOSE.VALUES<4,1> = "ALL" THEN
+               REASON.CODE.LIST<1,-1> = REASON.CODE
+               DESC.LENGTH = 25 - LEN(QTE.CLOSE.VALUES<1>)
+               SCAN.LIST<1,-1> = QTE.CLOSE.VALUES<1>:SPACE(DESC.LENGTH+1):QTE.CLOSE.VALUES<3>
+            END ELSE
+               LOCATE BRN.BRAND[2,1] IN QTE.CLOSE.VALUES<4> SETTING REASON.POS THEN
+                  REASON.CODE.LIST<1,-1> = REASON.CODE
+                  DESC.LENGTH = 25 - LEN(QTE.CLOSE.VALUES<1>)
+                  SCAN.LIST<1,-1> = QTE.CLOSE.VALUES<1>:SPACE(DESC.LENGTH+1):QTE.CLOSE.VALUES<3>
+               END
+            END
+         END
+      REPEAT
+      HDR = " Description":SPACE(15):"Won"
+      CRT CURSOR.ON:
+      REASON.COUNT = DCOUNT(SCAN.LIST<1>,@VM)
+      IF REASON.COUNT > 12 THEN
+         POPUP.DEPTH = 12
+      END ELSE
+         POPUP.DEPTH = REASON.COUNT
+      END
+      CALL TPCRT (9,5,TCDIM:'Reason Closed   :':NORMAL,'','','','','','')
+      CALL DSPLY.LIST.NOFILE(28,5,POPUP.DEPTH,35,SCAN.LIST<1>,RTN.VAR,ITEM.POS,HDR,SY.PARAMS.FV,TERMWORK.FV,"")
+      CALL TPCRT(0,6,'','Y',-4,'','','','')
+      CRT CURSOR.OFF:
+      IF RTN.VAR # "" THEN
+         RTN.VAR = REASON.CODE.LIST<1,ITEM.POS>
+      END
+      GOSUB CLEAR.BOX
+      CRT.VAR = @(27,7): NORMAL ; CRT CRT.VAR
+      IF QH.DIRECT.CALL.OFF # '' THEN
+         CALL TPCRT (28,4,"DIRECT CALL OFF QUOTE",'','','','','','')
+      END
+      IF QH.YARD.CALLOFF = 'Y' THEN
+         CALL TPCRT (28,4,"YARD CALL OFF QUOTE  ",'','','','','','')
+      END
+      CALL TPCRT (9,5,TCDIM:'Reason Closed   :':NORMAL,'','','','','','')
+
+      RETURN
+
+******************************
+INPUT.ADDITIONAL.CLOSURE.TEXT:
+******************************
+
+      CALL TPCRT(9,7,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+      CALL TPCRT(28,7,CLOSE.TEXT'L#50','','','','','','')
+      INPUT.COMPLETE = FALSE
+      CLOSE.REASON.HELP = "Please enter additional text to aid with analysis"
+      IF CLOSE.CODE = "CMP" THEN
+         MAND = FALSE
+      END ELSE
+         MAND = FALSE
+      END
+      LOOP UNTIL INPUT.COMPLETE DO
+         OLD.VAR2 = CLOSE.TEXT
+         CRT CURSOR.ON:
+         CALL INP(28,7,CLOSE.TEXT,50,'L#50','','0X',MAND,0,0,CTL,CLOSE.REASON.HELP,0)
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CTL = '<'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL = '/'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL NE NULL
+               CALL ERR("OPTIONS: A TEXT LINE (MAX 30 CHARS), '<', OR '/' ...... <RTN>","")
+               CLOSE.TEXT = OLD.VAR2
+
+            CASE 1
+               IF NOT(FEATURE.ACCESS.ALLOWED) OR (CLOSE.REC<5> = "Y" AND (CLOSE.REC<6> = "N" OR CLOSE.REC<6> = "")) THEN
+                  CHANGE.COMPLETE = TRUE
+               END
+               INPUT.COMPLETE = TRUE
+         END CASE
+
+      REPEAT
+
+      RETURN
+
+*****************
+INPUT.REASON.WHY:
+*****************
+
+      OTHER.RSNS.WHY = FALSE
+      BEGIN CASE
+         CASE CLOSE.REC<5> = "Y" AND CLOSE.REC<6> = "Y"
+            CALL TPCRT(9,9,TCDIM :"..because of    :":NORMAL,'','','','','','')
+            XPOS = 28
+            YPOS = 9
+
+         CASE 1
+            CALL TPCRT(9,7,TCDIM :"..because of    :":NORMAL,'','','','','','')
+            XPOS = 28
+            YPOS = 7
+      END CASE
+
+      INPUT.COMPLETE = FALSE
+      CLOSE.REASON.HELP1 = "Please enter the reason why this quote has been closed or '@' to scan"
+
+      LOOP UNTIL INPUT.COMPLETE DO
+         OLD.VAR1 = REASON.WHY
+         CRT CURSOR.ON:
+         CALL INP(XPOS,YPOS,REASON.WHY,3,'L#3','','0X',1,0,0,CTL,CLOSE.REASON.HELP1,0)
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CTL = '<'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL = '/'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL = '@'
+               GOSUB SCAN.FOR.REASON.WHY
+
+               IF RTN.VAR # '' THEN
+                  REASON.WHY = RTN.VAR
+                  CALL TPCRT(XPOS,YPOS,REASON.WHY'L#3','','','','','','')
+                  CALL TPCRT(56,YPOS,SPACE(30),'','','','','','')
+                  MATREAD QUOTE.CLOSE.REASON.WHY.REC FROM QUOTE.CLOSE.REASON.WHY.FV,REASON.WHY THEN
+                     INPUT.COMPLETE = TRUE
+                     CALL TPCRT(33,YPOS,QCRW.DESCRIPTION'L#25','','','','','','')
+                     GOSUB DECIDE.FIELD.1
+                  END ELSE
+                     CALL ERR("INVALID ENTRY '":REASON.WHY:"'. PLEASE RE-ENTER","")
+                     REASON.WHY = OLD.VAR1
+                     CALL TPCRT(33,YPOS,EOL,'','','','','','')
+                  END
+               END ELSE
+                  CALL TPCRT(XPOS,YPOS,REASON.WHY,'','','','','','')
+                  MATREAD QUOTE.CLOSE.REASON.WHY.REC FROM QUOTE.CLOSE.REASON.WHY.FV,REASON.WHY THEN
+                     IF QCRW.ADDITIONAL.INFO.REQD = "Y" THEN
+                        CALL TPCRT(9,YPOS+2,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+                        CALL TPCRT(28,YPOS+2,CLOSE.TEXT.WHY,'','','','','','')
+                     END
+                  END
+               END
+
+            CASE CTL NE NULL
+               CALL ERR("OPTIONS: A REASON, '@', '<', OR '/' ...... <RTN>","")
+               REASON.WHY = OLD.VAR1
+
+            CASE 1
+               CALL TPCRT(XPOS,YPOS,REASON.WHY'L#3','','','','','','')
+               CALL TPCRT(56,YPOS,SPACE(30),'','','','','','')
+               MATREAD QUOTE.CLOSE.REASON.WHY.REC FROM QUOTE.CLOSE.REASON.WHY.FV,REASON.WHY THEN
+                  INPUT.COMPLETE = TRUE
+                  CALL TPCRT(33,YPOS,QCRW.DESCRIPTION'L#25','','','','','','')
+                  GOSUB DECIDE.FIELD.1
+               END ELSE
+                  CALL ERR("INVALID ENTRY '":REASON.WHY:"'. PLEASE RE-ENTER","")
+                  REASON.WHY = OLD.VAR1
+                  CALL TPCRT(33,YPOS,EOL,'','','','','','')
+               END
+
+         END CASE
+
+      REPEAT
+
+      RETURN
+
+**********************************
+INPUT.ADDITIONAL.CLOSURE.TEXT.WHY:
+**********************************
+
+      BEGIN CASE
+         CASE CLOSE.REC<5> = "Y" AND CLOSE.REC<6> = "Y"
+            CALL TPCRT(9,11,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+            XPOS1 = 28
+            YPOS1 = 11
+
+         CASE 1
+            CALL TPCRT(9,9,TCDIM :"Additional Info :":NORMAL,'','','','','','')
+            XPOS1 = 28
+            YPOS1 = 9
+      END CASE
+
+      INPUT.COMPLETE = FALSE
+      CLOSE.REASON.HELP = "To aid analysis please enter additional text about why the order was lost"
+      LOOP UNTIL INPUT.COMPLETE DO
+         CRT CURSOR.ON:
+         CALL INP(XPOS1,YPOS1,CLOSE.TEXT.WHY,50,'L#50','','0X',0,0,0,CTL,CLOSE.REASON.HELP,0)
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CTL = '<'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL = '/'
+               INPUT.COMPLETE = TRUE
+
+            CASE CTL NE NULL
+               CALL ERR("OPTIONS: A TEXT LINE (MAX 30 CHARS), '<', OR '/' ...... <RTN>","")
+               CLOSE.TEXT = ''
+
+            CASE 1
+               INPUT.COMPLETE = TRUE
+         END CASE
+
+      REPEAT
+
+      RETURN
+
+********************
+UPDATE.CUST.HISTORY:
+********************
+
+      IF QH.CUST.CODE MATCHES VALID.ACCOUNT.MASK THEN
+         CUST.HIST.KEY = EXT.TODAY[7,2]:EXT.TODAY[4,2]:"|":TRM.BRN.CODE:"|":QH.CUST.CODE
+      END ELSE
+         CUST.HIST.KEY = EXT.TODAY[7,2]:EXT.TODAY[4,2]:"|":TRM.BRN.CODE:"|CASH"
+      END
+
+      MATREADU QTE.CUST.HIST.REC FROM QUOTE.CUST.HISTORY.FV,CUST.HIST.KEY THEN
+         CUST.HIST.COUNT = CUST.HIST.COUNT + 1
+         CUST.HIST.QUOTE.REF = QUOTE.NUMBER:VM:CUST.HIST.QUOTE.REF
+         CUST.HIST.QUOTE.DATE = QH.QTE.DATE:VM:CUST.HIST.QUOTE.DATE
+         CUST.HIST.SUCC.FLAG = CLOSE.QUOTE.WON:VM:CUST.HIST.SUCC.FLAG
+         CUST.HIST.REASON.CODE = CLOSE.CODE:VM:CUST.HIST.REASON.CODE
+         CUST.HIST.REASON.TEXT = CLOSE.TEXT:VM:CUST.HIST.REASON.TEXT
+         CUST.HIST.QTD.VALUE = QH.TOTAL.VALUE:VM:CUST.HIST.QTD.VALUE
+         CUST.HIST.QTD.MARGIN = QH.PROFIT.VALUE:VM:CUST.HIST.QTD.MARGIN
+         CUST.HIST.QTD.PROF = QH.PR.MRG:VM:CUST.HIST.QTD.PROF
+         IF QH.ORD.VALUE = '' THEN
+            QH.ORD.VALUE = 0
+         END
+         CUST.HIST.ORD.VALUE = QH.ORD.VALUE:VM:CUST.HIST.ORD.VALUE
+         IF QH.ORD.PROFIT = '' THEN
+            QH.ORD.PROFIT = 0
+         END
+         CUST.HIST.ORD.MARGIN = QH.ORD.PROFIT:VM:CUST.HIST.ORD.MARGIN
+         IF QH.ORD.VALUE = 0 OR (QH.ORD.VALUE = '') THEN
+            CUST.HIST.ORD.PROF = 0:VM:CUST.HIST.ORD.PROF
+         END ELSE
+            TEMP.ORD.PROF = (QH.ORD.PROFIT / QH.ORD.VALUE) * 100
+            CUST.HIST.ORD.PROF = TEMP.ORD.PROF:VM:CUST.HIST.ORD.PROF
+         END
+         CUST.HIST.REP = QH.SALES.REP:VM:CUST.HIST.REP
+         CUST.HIST.ESTR = QH.ESTMTR.ID:VM:CUST.HIST.ESTR
+         CUST.HIST.REASON.WHY = REASON.WHY:VM:CUST.HIST.REASON.WHY
+         CUST.HIST.REASON.WHY.TEXT = CLOSE.TEXT.WHY:VM:CUST.HIST.REASON.WHY.TEXT
+         CUST.HIST.CLOSE.DATE = DATE():VM:CUST.HIST.CLOSE.DATE
+         CUST.HIST.CLOSE.USER = UPCASE(@LOGNAME):VM:CUST.HIST.CLOSE.USER
+         CUST.HIST.EXTRACTED = ''
+         CUST.HIST.SPARE8 = '':VM:CUST.HIST.SPARE8
+      END ELSE
+         MAT QTE.CUST.HIST.REC = ''
+         CUST.HIST.COUNT = 1
+         CUST.HIST.QUOTE.REF = QUOTE.NUMBER
+         CUST.HIST.QUOTE.DATE = QH.QTE.DATE
+         CUST.HIST.SUCC.FLAG = CLOSE.QUOTE.WON
+         CUST.HIST.REASON.CODE = CLOSE.CODE
+         CUST.HIST.REASON.TEXT = CLOSE.TEXT
+         CUST.HIST.QTD.VALUE = QH.TOTAL.VALUE
+         CUST.HIST.QTD.MARGIN = QH.PROFIT.VALUE
+         CUST.HIST.QTD.PROF = QH.PR.MRG
+         IF QH.ORD.VALUE = '' THEN
+            QH.ORD.VALUE = 0
+         END
+         CUST.HIST.ORD.VALUE = QH.ORD.VALUE
+         IF QH.ORD.PROFIT = '' THEN
+            QH.ORD.PROFIT = 0
+         END
+         CUST.HIST.ORD.MARGIN = QH.ORD.PROFIT
+         IF QH.ORD.VALUE = 0 OR (QH.ORD.VALUE = '') THEN
+            CUST.HIST.ORD.PROF = 0
+         END ELSE
+            TEMP.ORD.PROF = (QH.ORD.PROFIT / QH.ORD.VALUE) * 100
+            CUST.HIST.ORD.PROF = TEMP.ORD.PROF
+         END
+         CUST.HIST.REP = QH.SALES.REP
+         CUST.HIST.ESTR = QH.ESTMTR.ID
+         CUST.HIST.REASON.WHY = REASON.WHY
+         CUST.HIST.REASON.WHY.TEXT = CLOSE.TEXT.WHY
+         CUST.HIST.CLOSE.DATE = DATE()
+         CUST.HIST.CLOSE.USER = UPCASE(@LOGNAME)
+         CUST.HIST.EXTRACTED = ''
+         CUST.HIST.SPARE8 = ''
+      END
+
+      MATWRITE QTE.CUST.HIST.REC ON QUOTE.CUST.HISTORY.FV,CUST.HIST.KEY
+
+      RETURN
+
+***************************
+UPDATE.CUST.HISTORY.INPUTS:
+***************************
+
+      BEGIN CASE
+         CASE (CLOSE.REC<5> = "N" AND CLOSE.REC<6> = "N") OR (CLOSE.REC<5> = "" AND CLOSE.REC<6> = "")
+            CLOSE.TEXT = ''
+            REASON.WHY = ''
+            CLOSE.TEXT.WHY = ''
+
+         CASE OTHER.RSNS AND OTHER.RSNS.WHY
+            CLOSE.TEXT = ''
+
+         CASE OTHER.RSNS AND NOT(OTHER.RSNS.WHY)
+            CLOSE.TEXT = ''
+            CLOSE.TEXT.WHY = ''
+
+         CASE CLOSE.REC<5> = "Y" AND CLOSE.REC<6> = "Y" AND NOT(OTHER.RSNS.WHY)
+            CLOSE.TEXT.WHY = ''
+
+      END CASE
+
+      RETURN
+
+******************************
+REMOVE.FROM.CUST.PRODUCT.XREF:
+******************************
+
+      FOR QL.COUNT = 1 TO QH.NO.OF.LINES
+         QL.ID = QL.COUNT 'R%3':'|':QUOTE.NUMBER
+         MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV,QL.ID THEN
+
+* First add key to 'closed' xref item
+            CALL SQ.XREF.MAINT("C",TRM.BRN.CODE,QL.COUNT,ERROR,'','','','','')
+
+* Then remove from 'Open' xref
+            CALL SQ.XREF.MAINT("D",TRM.BRN.CODE,QL.COUNT,ERROR,'','','','','')
+         END
+      NEXT QL.COUNT
+
+      RETURN
+
+***********************
+UPDATE.QUOTE.LINK.FILE:
+***********************
+
+      LINK.QUOTE.CUST = QH.CUST.CODE
+      CALL SQ.QUOTE.LINKS("SQ.CLOSE",LINK.QUOTE.CUST,"","",QUOTE.NUMBER[7,6],
+         "","","","","","","")
+
+      RETURN
+
+*********************
+REMOVE.FROM.WORKFILE:
+*********************
+
+      PREFIX = ''
+      PREFIX = "R":AM:"P":AM:"F":AM:"E"
+      FOR WORK.LOOP = 1 TO 4
+
+         KEY = PREFIX<WORK.LOOP>:"|":QH.ESTMTR.ID
+         READU WORK.REC FROM QUOTE.WORKFILE.FV,KEY THEN
+            IF WORK.REC<1> = INT.TODAY THEN
+               LOCATE QUOTE.NUMBER IN WORK.REC<2> SETTING POS THEN
+                  DEL WORK.REC<2,POS>
+                  NO.QTE = DCOUNT(WORK.REC<2>,VM)
+                  IF NO.QTE = 0 THEN
+                     DELETE QUOTE.WORKFILE.FV,KEY
+                     RELEASE QUOTE.WORKFILE.FV,KEY
+                  END ELSE
+                     WRITE WORK.REC ON QUOTE.WORKFILE.FV,KEY
+                  END
+               END
+            END ELSE
+               DELETE QUOTE.WORKFILE.FV,KEY
+               RELEASE QUOTE.WORKFILE.FV,KEY
+            END
+         END
+      NEXT WORK.LOOP
+
+      RETURN
+
+************
+CHECK.CLOSE:
+************
+
+      IF CLOSE.CODE = "" THEN
+         CALL ERR("YOU HAVE NOT ENTERED A REASON CODE","")
+      END
+
+      RETURN
+
+**********
+CLEAR.BOX:
+**********
+
+      FOR CLEAR.LOOP = 4 TO 20
+         CRT.VAR = @(0,CLEAR.LOOP):EOL ; CRT CRT.VAR
+      NEXT CLEAR.LOOP
+
+      RETURN
+
+******************
+REDISPLAY.TOP.BIT:
+******************
+
+      CRT.VAR = @(27,5): NORMAL ; CRT CRT.VAR
+      CRT.VAR = @(9,5): TCDIM :"Reason Closed   :" ; CRT CRT.VAR
+      CRT.VAR = @(27,7): NORMAL ; CRT CRT.VAR
+
+      BEGIN CASE
+         CASE QUOTE.NUMBER MATCHES '6X6N'
+            CRT.VAR = @(13,1):QUOTE.NUMBER[6,7]'R#7' ; CRT CRT.VAR
+         CASE QUOTE.NUMBER MATCHES '1X6N'
+            CRT.VAR = @(13,1):QUOTE.NUMBER'R#7' ; CRT CRT.VAR
+         CASE 1
+            CRT.VAR = @(13,1):""'R#7' ; CRT CRT.VAR
+      END CASE
+
+      IF QH.CUST.CODE NE '' THEN
+         IF QH.TCC.NO # '' THEN
+            CRT.VAR = @(32,1):QH.CUST.CODE:"/":QH.TCC.NO:EOL ; CRT CRT.VAR
+         END ELSE
+            CRT.VAR = @(32,1):QH.CUST.CODE:EOL ; CRT CRT.VAR
+         END
+         CRT.VAR = @(47,1):QH.CUST.NAME'L#30' ; CRT CRT.VAR
+         CRT.VAR = @(47,2):QH.CUST.ADDR.1'L#30' ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(32,1):QH.CUST.NAME:EOL ; CRT CRT.VAR
+         CRT.VAR = @(47,2):QH.CUST.ADDR.1'L#30' ; CRT CRT.VAR
+      END
+
+      CRT.VAR = @(13,2):QH.SALE.TYPE'L#1' ; CRT CRT.VAR
+      READV STATUS.DESC FROM QUOTE.STATUS.FV,QH.STATUS,1 ELSE
+         STATUS.DESC = ''
+      END
+      CRT.VAR = @(32,2):STATUS.DESC'L#7' ; CRT CRT.VAR
+      CRT.VAR = @(13,3):QH.SITE.REF'L#66' ; CRT CRT.VAR
+      IF QH.DIRECT.CALL.OFF # '' THEN
+         CRT.VAR = @(28,4):"DIRECT CALL OFF QUOTE" ; CRT CRT.VAR
+      END
+      IF QH.YARD.CALLOFF = 'Y' THEN
+         CRT.VAR = @(28,4):"YARD CALL OFF QUOTE  " ; CRT CRT.VAR
+      END
+
+      RETURN
+
+************************
+UPDATE.STATUS.AND.WRITE:
+************************
+
+      QH.STATUS = 'C'
+      QH.STATUS.DTE = INT.TODAY
+      QH.STATUS.USERID = USERID
+      QH.CLOSED.DATE = INT.TODAY
+      IF QH.WMS.CUSTOMER<1,1> # '' THEN
+         FOR LN = 9 TO 15
+            CALL TPCRT(3,LN,NORMAL,'','','','','','')
+         NEXT LN
+         CALL DSPLY.BOX(5,9,50,6,"Y",SY.PARAMS.FV,TERMWORK.FV)
+         CRT.VAR = @(7,11):'Is closure due to cancellation'
+         CRT.VAR := @(7,13):'Y to cancel, N to close :'
+         CRT CRT.VAR:CURSOR.ON
+         REPLY = 'N'
+         CALL INP(40,13,REPLY,1,'L#1','','','Y:VM:N',1,0,0,CTL,'')
+         CRT CURSOR.OFF
+         IF REPLY = 'Y' THEN
+            QH.WMS.STATUS = 'CA'
+         END ELSE
+            QH.WMS.STATUS = 'CO'
+         END
+         MATBUILD REC.DYN FROM QTE.HDR.REC
+         CALL WMS.TRANSACTION.AUDIT(QUOTE.NUMBER,"QUOTE-HEADER",REC.DYN ,"",@LOGNAME,"","","",PROGRAM.NAME,"","","","","")
+      END
+
+      MATWRITE QTE.HDR.REC TO QUOTE.HEADER.FV,QUOTE.NUMBER
+
+      MATBUILD NEW.QTE.HDR.REC FROM QTE.HDR.REC
+      CALL SQ.CHECK.QUOTE.HDR.CHANGES(QUOTE.NUMBER, NEW.QTE.HDR.REC, QUOTE.NUMBER, OLD.QTE.HDR.REC, ERROR.MSG)
+
+      FOR QUOTE.LINE.NUMBER = 1 TO QH.NO.OF.LINES
+         * Quote number includes branch code
+         QUOTE.CHANGE.KEY = FMT(QUOTE.LINE.NUMBER, "R%3") : "|" : QUOTE.NUMBER
+         WRITE " " TO WS.QUOTE.CHANGES.FV, QUOTE.CHANGE.KEY
+      NEXT QUOTE.LINE.NUMBER
+
+      RETURN
+
+*********************
+REMOVE.FROM.AUTH.REQ:
+*********************
+
+      TICKET.NEEDS.AUTH = FALSE
+      IF QUOTE.NUMBER MATCHES '1A6N' THEN
+         TICKET = TRM.BRN.CODE:"|":QUOTE.NUMBER
+      END ELSE
+         TICKET = QUOTE.NUMBER
+      END
+      CALL BS.OE.CHECK.AUTH.REQUEST(TICKET.NEEDS.AUTH,TICKET,TRM.CURR.USER,"","","","")
+
+      RETURN
+
+**************************
+UPDATE.SELF.BUILD.INDEXES:
+**************************
+
+      MAT OS.SB.INDEX.UPDATES.REC = ""
+      SIU.SB.REFERENCE = QH.SB.REFERENCE
+      SIU.UPDATE.TYPE = "CLOSE"
+      SIU.DATE.STAMP = DATE()
+      SIU.TIME.STAMP = TIME()
+      SIU.CURRENT.QUOTE = QUOTE.NUMBER
+      SIU.CURRENT.CUSTOMER = QH.CUST.CODE
+      SIU.NEW.QUOTE = ""
+      SIU.NEW.CUSTOMER = ""
+      SIU.NEW.QUOTE.VALUE = ""
+      SIU.ORIG.EOL.QUOTE = QH.SB.EOL.QUOTE
+
+      DONE.REMOTE.UPDATE = FALSE
+      CALL TS.UVNET.STATUS(SB.OFFICE.MACHINE,RESULT,ERRORS)
+      IF RESULT = 0 THEN
+         MATBUILD OS.SB.INDEX.UPDATES.DYN FROM OS.SB.INDEX.UPDATES.REC
+         OS.SB.INDEX.UPDATES.DYN = CHANGE(OS.SB.INDEX.UPDATES.DYN,AM,CHAR(200))
+         OS.SB.INDEX.UPDATES.DYN = CHANGE(OS.SB.INDEX.UPDATES.DYN,' ',CHAR(201))
+         REMOTE.PORT = THIS.MACHINE:"*":PORT
+         CMD = "OS.SB.PROCESS.REMOTE.INDEX.UPDATES ":REMOTE.PORT:" ":@LOGNAME:" ":OS.SB.INDEX.UPDATES.DYN
+
+         CALL TS.REMOTE.EXECUTE(SB.OFFICE.MACHINE,"POS-OPS",CMD,'','',RESULT,ERRORS)
+         FINDSTR "FATAL ERRORS" IN RESULT SETTING POS THEN
+            FATAL.ERROR.MSG = "ERROR IN REMOTE CALL TO OS.SB.PROCESS.REMOTE.INDEX.UPDATES"
+            FATAL.ERROR.MSG<-1> = RAISE(RESULT<POS>)
+            DATA "V1":VM:PROGRAM.NAME:VM:DATE():VM:TIME():@AM:FATAL.ERROR.MSG:@AM:"!"
+            CHAIN "SY.FATAL.ERROR"
+         END
+         FINDSTR "UPDATE OK" IN RESULT SETTING POS THEN
+            DONE.REMOTE.UPDATE = TRUE
+         END
+      END
+
+      IF NOT(DONE.REMOTE.UPDATE) THEN
+*perform update overnight
+         GOSUB GET.NEXT.REF.NUMBER
+         MATWRITE OS.SB.INDEX.UPDATES.REC TO OS.SB.INDEX.UPDATES.FV, REF.NUMBER
+      END
+
+      RETURN
+
+********************
+GET.NEXT.REF.NUMBER:
+********************
+
+      GOT.REF.NUMBER = FALSE
+      LOOP UNTIL GOT.REF.NUMBER
+         READU REF.NUMBER.REC FROM CM.PARAMS.FV, "SB.NEXT.INDEX.UPDATE.REF.NUMBER" LOCKED
+            SLEEP 1
+         END THEN
+            REF.NUMBER = REF.NUMBER.REC<1>
+            REF.NUMBER.REC<1>+= 1
+            WRITE REF.NUMBER.REC TO CM.PARAMS.FV, "SB.NEXT.INDEX.UPDATE.REF.NUMBER"
+            GOT.REF.NUMBER = TRUE
+         END ELSE
+            REF.NUMBER = 1
+            REF.NUMBER.REC = ""
+            REF.NUMBER.REC<1> = 2
+            WRITE REF.NUMBER.REC TO CM.PARAMS.FV, "SB.NEXT.INDEX.UPDATE.REF.NUMBER"
+            GOT.REF.NUMBER = TRUE
+         END
+         RELEASE CM.PARAMS.FV
+      REPEAT
+
+      RETURN
+
+****************************
+REMOVE.FROM.PRICING.HISTORY:
+****************************
+
+      FOR L = 1 TO QH.NO.OF.LINES
+         QUOTE.LINE.KEY = FMT(L,'R%3')
+         QUOTE.LINE.KEY := '|'
+         QUOTE.LINE.KEY := QUOTE.NUMBER
+         MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV,QUOTE.LINE.KEY THEN
+            CALL BS.REMOVE.FROM.PRICING.HISTORY(TRM.BRN.CODE,
+               QH.CUST.CODE,QL.PROD.CODE,QUOTE.LINE.KEY,
+               '','','','','','','')
+         END
+      NEXT L
+
+      RETURN
+
+****************************************************************************
+      INCLUDE INCLUDES TRANS.BOUNDS
+****************************************************************************
+   END

@@ -1,0 +1,3195 @@
+      SUBROUTINE SQ.REPRICE(MODE,HIDE.COST,SPARE4,SPARE3,SPARE2,SPARE1)
+TPVERDATA=''
+TPVERDATA := 'TPVERSION=000000121;'
+TPVERDATA := 'TPVERSTAMP=1807520752;'
+TPVERDATA := 'TPVERDESC=;'
+TPVERDATA := 'TPRELEASE=000024109;'
+TPVERDATA := 'TPCOMMENT=;'
+TPVERDATA := 'TPRELEASEID=15764.89;'
+$OPTIONS REALITY
+$OPTIONS HEADER.DATE
+      PROGRAM.NAME="SQ.REPRICE"
+*****************************************************
+*
+* Sales quotation reprice routine
+*
+* Author       : P. Spurr
+* Date Written :  30th November 1993
+*
+* AMENDMENTS
+*
+* Job    Date    Who  Comments
+* ==== ======== ===== ========
+* 13923r5 27/08/10 BKANN Changes in the New rule.
+* 14427r05 03/02/11 carps Change of product code format to allow 2A4N
+* 14421r4 03/03/11 MSUND Amended brand check for PTS brand
+* 14456r03 08/03/11 pjarv Non-Discountable flexibility added to
+*                        BS.CHECK.NON.DISCOUNTABLE
+* 14471r2 23/03/11 SENST Include PTS.COST.FLAG in GET.PRODUCT.COST
+* 14497r1 08/04/11 stoch Amend Claimback Calculation for PTS...
+* 14425r23 06/04/11 SKASI BSS interface - product description Change
+* 14532r6  06/06/11 DMOOS PTS PMA Changes
+* 14532r10 16/06/11 PBENI Bug Fix
+* 14532r16 28/06/11 stoch PTS Margin Calculation & Visibility...
+* 14573r09 25/07/11 MPORA Brand Check Function(FUNC.BRAND.CHECK) to
+*                         validate brands. For adding new brands,
+*                         brand should be appended in BRAND-CHECK
+*                         record having program name as the key
+* 14624r01 16/09/11 delse Add subroutine params & make SA.CB.VALUE a mv
+* 14463r99 24/11/11 leswa bug fixes divide by zeros run time errors
+* 14427r09 04/01/12 PRAJA Change Product Code to be ALPHA-NUMERIC
+* 15274r12 29/08/14 brrob Clean and unpick
+*                         PRB0003552 - Incorrect prices on quotes
+* 15330r04 04/03/15 delse Add extra elements to QL.SA.CB.VALUE
+* 15338r46 10/09/15 brrob PRB0004182 - not copying quotes to other
+*                         branches as it thinks it needs a reprice
+* 15355r67 25/07/16 KKUBI US19738 New subroutine to determine whether to
+*                   MGAMB reprice a quote line called from SQ.REPRICE
+* 15355r67 26/07/16 DHEND US19738 Fixes for manually priced products and problems
+*                   WALLJ with UOM factoring/display
+* 15355r70 10/08/16 DHEND/  Remove repricing option for direct quotes in Keyline
+*                   WALLJ   branches
+* 15355r71 02/08/16 KKUBI US19738 Use CSA price in case the new price returned
+*                   STETA by CM.GETPRICE.M is greater than available CSA
+*                   ECLEE
+* 15615r02 20/08/19 SDOBB Call SQ.CHECK.QUOTE.HDR.CHANGES for QuoteIt
+*                         Remove some PTS only code
+* 15619r01 08/10/19 frmel Quotation repricing changes
+*                         Previous version copied to DEV-SOFTWARE
+*                         TP-PROGS-ARCHIVE SQ.REPRICE*15615r02
+* 15638r08 07/07/20 cmaud Netting out rebates - hide cost and margin
+* 15764r89 09/04/25 jkals Fix Division by zero, zero returned.
+************************************************************************************************
+*************
+* OPEN FILES
+*************
+
+      INCLUDE DG-INCLUDES TCSTANDARD
+      INCLUDE INCLUDES MASKS.COMMON
+      INCLUDE INCLUDES APP.DEFFUN.INCLUDES
+
+      ERR = ''
+      ACCOUNT.NAME = @WHO 'MCU'
+      INCLUDE INCLUDES OPEN.FILE.SCREENS
+      INCLUDE INCLUDES OPEN.FILE.SY.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.CM.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.TERMWORK
+      INCLUDE INCLUDES OPEN.FILE.PF.PRODUCT.MASTER
+      INCLUDE INCLUDES OPEN.FILE.PF.BRN.COSTS.AND.PRICES
+      INCLUDE INCLUDES OPEN.FILE.TIMBER.LINE
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.STATUS
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.HEADER
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.LINE
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.PROFIT
+      INCLUDE INCLUDES OPEN.FILE.BRN.DETAIL
+      INCLUDE INCLUDES OPEN.FILE.POS.MARGIN.CONFIRMED
+      INCLUDE INCLUDES OPEN.FILE.WS.QUOTE.CHANGES
+      INCLUDE INCLUDES OPEN.FILE.REGION.DETAIL
+      INCLUDE INCLUDES OPEN.FILE.BRAND.DETAIL
+      INCLUDE INCLUDES OPEN.FILE.PF.PM.VERSIONS
+      INCLUDE INCLUDES OPEN.FILE.PF.PRODUCT.MASTER.AUD
+
+      IF ERR NE '' THEN
+         DATA "ERROR OPENING ":ERR
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+***************
+* INITIALISE
+***************
+      INCLUDE INCLUDES QUOTE.COMMON
+      INCLUDE INCLUDES GETPRICE.COMMON
+      INCLUDE INCLUDES EQU.QUOTE.HEADER
+      INCLUDE INCLUDES EQU.RQUOTE.HEADER
+      INCLUDE INCLUDES EQU.QUOTE.LINE
+      INCLUDE INCLUDES EQU.RQUOTE.LINE
+      INCLUDE INCLUDES EQU.TERMWORK.REC
+      INCLUDE INCLUDES EQU.PF.PRODUCT.MASTER.REC
+      INCLUDE INCLUDES EQU.PF.BRN.COSTS.AND.PRICES.REC
+      INCLUDE INCLUDES EQU.ORDER.LINE.REC
+      INCLUDE INCLUDES EQU.ORDER.HEADER.DIM
+      INCLUDE INCLUDES EQU.POS.MARGIN.CONFIRMED.DIM
+      INCLUDE INCLUDES EQU.BRN.DETAIL.DIM
+      INCLUDE INCLUDES EQU.PF.PM.VERSIONS.DIM
+*
+      DIM QTE.LINE.ARRAY(10000)
+*
+      TRUE = 1
+      FALSE = 0
+      EQU EOL TO CLEOL
+      EQU NULL TO ""
+      TODAY = OCONV(DATE(),'D2/')
+      ITODAY = DATE()
+      CONTROL = ''
+      ACTIVATE = "Y"
+      KEEP.TEMP = 0
+      PROGRAM.NAME = 'SQ.REPRICE'
+      YMIN = 7
+      DISP.LINE = 1
+      PRINT.DESCS = 0
+      DIMUL = TCULDIM
+      DIMNL = TCDIM
+      NORM = NORMAL
+      START.LINE = 1
+      CURR.LINE = 1
+      PLINE = ''
+      TLINE = ''
+      NEW.PRICE = ""
+      END.OF.PROCESSING = ''
+      EXT.PROFIT = 0
+      MAT PASS.TIMBER.LINES = ''
+      TE.FLAG = ''
+      TE.IND = '  '
+      PERIOD = ''
+      PRICING = FALSE
+      LINE.MESSAGE = ''
+      MANUAL.LINE = ''
+      NEWPRICE.LINE = ''
+      PRICE.CHANGE.LINE = ''
+
+      INCLUDE INCLUDES BUILD.TOP.RIGHT
+
+      SCREEN.NAME = "$":PROGRAM.NAME
+      READ SCREEN1 FROM SCREENS.FV,SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SCREEN ITEM ":SCREEN.NAME
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+      PART.SCREEN.NAME = "%":PROGRAM.NAME
+      READ SCREEN.1.PARTS FROM SCREENS.FV,PART.SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SCREEN ITEM ":PART.SCREEN.NAME
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      IF TRM.AUTH.ID THEN
+         COST.LEVEL = 0
+         CALL BS.COST.ACCESS(TRM.AUTH.ID,COST.LEVEL,'','','','','','')
+      END ELSE
+         COST.LEVEL = 1
+      END
+      CPS.BRANCH.USING.PMA = FALSE
+      MATREAD BRN.DETAIL.REC FROM BRN.DETAIL.FV,TRM.BRN.CODE ELSE
+         MAT BRN.DETAIL.REC = ""
+      END
+
+      IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],2,"","","","","") THEN
+         CPS.ORIG.COST.VALUE = (QH.COST.VALUE - QUOTE.SA.CB.INTERNAL)
+         IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],3,"","","","","") THEN
+            CPS.ORIG.COST.VALUE -= QUOTE.SA.CB.EXTERNAL
+         END
+         CPS.ORIG.PR.$ = (QH.TOTAL.VALUE - CPS.ORIG.COST.VALUE)
+         IF (QH.TOTAL.VALUE) THEN
+            CPS.ORIG.PR.% = (CPS.ORIG.PR.$ / QH.TOTAL.VALUE) * 100
+         END ELSE
+            CPS.ORIG.PR.% = 0
+         END
+      END
+*
+* Check whether the branch or region or brand is present
+* in the REPRICE.QUOTE of SY.PARAMS.
+      PRESENT.REPRICE.QUOTE = FALSE
+      READ QUOTE.REPRICE FROM SY.PARAMS.FV, "REPRICE.QUOTE" THEN
+* To locate the branch code
+         LOCATE TRM.BRN.CODE IN QUOTE.REPRICE<3> SETTING POS.NUM THEN
+            PRESENT.REPRICE.QUOTE = TRUE
+         END ELSE
+* To locate the region code
+            LOCATE BRN.REG.CODE IN QUOTE.REPRICE<2> SETTING POS.NUM THEN
+               PRESENT.REPRICE.QUOTE = TRUE
+            END ELSE
+* To locate the brand code
+               LOCATE BRN.BRAND[2,1] IN QUOTE.REPRICE<1> SETTING POS.NUM THEN
+                  PRESENT.REPRICE.QUOTE = TRUE
+               END
+            END
+         END
+      END
+
+* If Brand or Region or Branch is located REPRICE.QUOTE.OPT.OUT
+* of SY.PARAMS in order to reset the flag PRESENT.REPRICE.QUOTE
+* to TRUE.
+      IF PRESENT.REPRICE.QUOTE THEN
+* Check whether the branch is Opted out.
+         READ QUOTE.OPT.OUT.REPRICE FROM SY.PARAMS.FV, "REPRICE.QUOTE.OPT.OUT" THEN
+* To locate the region code.
+            LOCATE BRN.REG.CODE IN QUOTE.OPT.OUT.REPRICE<1> SETTING POS.NUM THEN
+               PRESENT.REPRICE.QUOTE = FALSE
+            END ELSE
+* To locate the branch code
+               LOCATE TRM.BRN.CODE IN QUOTE.OPT.OUT.REPRICE<2> SETTING POS.NUM THEN
+                  PRESENT.REPRICE.QUOTE = FALSE
+               END
+            END
+         END
+      END
+
+* Check whether the Branch or region or brand is present in
+* the REPRICE.QUOTE.DECREASE of SY.PARAMS
+      QUOTE.PRICE.DECREASE = FALSE
+      READ QUOTE.REPRICE.DECREASE FROM SY.PARAMS.FV, "REPRICE.QUOTE.DECREASE" THEN
+* To locate the branch code
+         LOCATE TRM.BRN.CODE IN QUOTE.REPRICE.DECREASE<3> SETTING POS.NUM THEN
+            QUOTE.PRICE.DECREASE = TRUE
+         END ELSE
+* To locate the region code
+            LOCATE BRN.REG.CODE IN QUOTE.REPRICE.DECREASE<2> SETTING POS.NUM THEN
+               QUOTE.PRICE.DECREASE = TRUE
+            END ELSE
+* To locate the brand code
+               LOCATE BRN.BRAND[2,1] IN QUOTE.REPRICE.DECREASE<1> SETTING POS.NUM THEN
+                  QUOTE.PRICE.DECREASE = TRUE
+               END
+            END
+         END
+      END
+
+* Check whether the branch is opted out
+      IF QUOTE.PRICE.DECREASE THEN
+         READ QUOTE.DECREASE.OPT.OUT.REPRICE FROM SY.PARAMS.FV, "REPRICE.QUOTE.DECREASE.OPT.OUT" THEN
+* To locate region code
+            LOCATE BRN.REG.CODE IN QUOTE.DECREASE.OPT.OUT.REPRICE<1> SETTING POS.NUM THEN
+               QUOTE.PRICE.DECREASE = FALSE
+            END ELSE
+* To locate branch code
+               LOCATE TRM.BRN.CODE IN QUOTE.DECREASE.OPT.OUT.REPRICE<2> SETTING POS.NUM THEN
+                  QUOTE.PRICE.DECREASE = FALSE
+               END
+            END
+         END
+      END
+*
+* Get the quote lifespan and the quote reprice age
+*
+      READ REPRICE.PARAMREC FROM SY.PARAMS.FV,'QUOTE.REPRICE.PARAMS' ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SY.PARAMS QUOTE.REPRICE.PARAMS"
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+*
+
+      LOCATE BRN.BRAND[2,1] IN REPRICE.PARAMREC<1> SETTING BPOS THEN
+         LIFESPAN.DAYS = REPRICE.PARAMREC<3,BPOS>
+         REPRICE.AGE = REPRICE.PARAMREC<5,BPOS>
+         IGNORE.CSA = REPRICE.PARAMREC<7,BPOS>
+      END ELSE
+         LIFESPAN.DAYS = ''
+         REPRICE.AGE = ''
+         IGNORE.CSA = 'N'
+      END
+*
+      IF LIFESPAN.DAYS # '' OR REPRICE.AGE # '' THEN
+*
+* Switch on repcricing using list price increase
+*
+         TP1.PRICE.CHECK = TRUE
+*
+* Switch off repricing using the cost increase/decrease
+*
+         IF PRESENT.REPRICE.QUOTE THEN
+            PRESENT.REPRICE.QUOTE = FALSE
+         END
+      END ELSE
+*
+* The new reprice using list price functionality is switched off for this brand
+*
+         TP1.PRICE.CHECK = FALSE
+      END
+*
+      GOSUB CHECK.PARAMETER.RECORD
+
+*********   MAIN PROCESSING ROUTINES
+
+      GOSUB READ.TEMP.HEADER
+      GOSUB DISPLAY.SCREEN
+
+      IF END.OF.PROCESSING THEN
+         GOSUB DELETE.TEMP.QUOTES
+      END ELSE
+         GOSUB READ.AND.REPRICE.LINES
+         BEGIN CASE
+
+            CASE (NEWPRICE.LINE # '' AND PRICE.CHANGE.LINE # "" AND VALUE.FOUND)
+               GOSUB END.OF.SCREEN.PROCESSING
+
+* QL.NEW.PRICE and new price are same, So no need to display reprice screen
+            CASE (NEWPRICE.LINE # '' AND PRICE.CHANGE.LINE = '' AND VALUE.FOUND)
+               GOSUB DELETE.TEMP.QUOTES
+
+            CASE 1
+               IF NEWPRICE.LINE # '' THEN
+                  GOSUB END.OF.SCREEN.PROCESSING
+               END ELSE
+* If newprice value is null, display the message and back to the header
+* entry screen.
+                  QH.PRICE.EXPIRY.DATE = DATE() + PERIOD
+                  QH.REPRICED.DATE = DATE()
+                  FOR LINE.NO = 10 TO 14
+                     CALL TPCRT(5,LINE.NO,SPACE(70),'Y',-4,'','','','')
+                  NEXT LINE.NO
+                  NO.PRICE.CHANGE.MSG = "Quote has been reviewed and there are no price changes to apply"
+                  TEXT.CENTER = (80 - LEN(NO.PRICE.CHANGE.MSG))/2
+                  CALL BS.OE.DSPLY.BOX(5,10,69,5,'','','')
+                  CALL TPCRT(11,13,SPACE(58),'Y','','1','','','')
+                  CALL TPCRT(TEXT.CENTER,12,NO.PRICE.CHANGE.MSG,'Y','','1','','','')
+                  CALL ERR("HIT RETURN TO PROCEED","")
+                  GOSUB DELETE.TEMP.QUOTES
+               END
+         END CASE
+      END
+
+      RETURN
+
+*********************************************************************************************
+***********************
+DELETE.TEMP.QUOTES:
+********************
+* Delete temporary quote lines
+      GOSUB START.TRANS
+      FOR XX = 1 TO QH.NO.OF.LINES
+         TE.KEY = XX'R%3':'|':RQTE.HDR.KEY
+         MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV,TE.KEY THEN
+            FOR ZZ = 1 TO QL.TIMBER.LINES
+               DELETE TIMBER.LINE.FV,TE.KEY:'*':ZZ
+            NEXT ZZ
+         END
+         DELETE QUOTE.LINE.FV,XX"R%3":'|':RQTE.HDR.KEY
+      NEXT XX
+      DELETE QUOTE.HEADER.FV,RQTE.HDR.KEY
+*  Remove the pmc record if one exists
+      DELETE POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE
+      GOSUB END.TRANS
+      RETURN
+
+**************************************************************************************************
+DISPLAY.SCREEN:
+      CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+      MATREAD TERMWORK.REC FROM TERMWORK.FV,PORT ELSE
+         DATA PROGRAM.NAME:" CANNOT READ ":PORT:" FROM TERMWORK FILE"
+         GOSUB ABORT.TRANS
+         CHAIN "SY.FATAL.ERROR"
+      END
+*
+* --- First print static info @ top of screen ---
+*
+      ORIG.TOT.VAL = QH.TOTAL.VALUE
+      BEGIN CASE
+
+         CASE COST.LEVEL = 3
+            ORIG.PROF.VAL = QH.PROFIT.VALUE
+            ORIG.MRG = QH.PR.MRG
+
+         CASE COST.LEVEL = 2
+            IF QH.PROFIT.VALUE LT QH.COMPANY.PROFIT.VALUE THEN
+               ORIG.PROF.VAL = QH.PROFIT.VALUE
+               ORIG.MRG = QH.PR.MRG
+            END ELSE
+               ORIG.PROF.VAL = QH.COMPANY.PROFIT.VALUE
+               ORIG.MRG = QH.COMPANY.PR.MRG
+            END
+
+         CASE 1
+            ORIG.PROF.VAL = ""
+            ORIG.MRG = ""
+      END CASE
+
+      READV STATUS.DESC FROM QUOTE.STATUS.FV,RQH.STATUS,1 ELSE
+         STATUS.DESC = ''
+      END
+
+      DISPLAY.NO = "R":QUOTE.NUMBER[7,6]
+      CRT.VAR = @(13,1):DISPLAY.NO'L#7' ; CRT CRT.VAR
+      IF QH.CUST.CODE NE '' THEN
+         IF QH.TCC.NO # '' THEN
+            CRT.VAR = @(32,1):QH.CUST.CODE:"/":QH.TCC.NO:EOL ; CRT CRT.VAR
+         END ELSE
+            CRT.VAR = @(32,1):QH.CUST.CODE:EOL ; CRT CRT.VAR
+         END
+         CRT.VAR = @(47,1):QH.CUST.NAME'L#30' ; CRT CRT.VAR
+         CRT.VAR = @(47,2):QH.CUST.ADDR.1'L#30' ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(32,1):QH.CUST.NAME:EOL ; CRT CRT.VAR
+         CRT.VAR = @(47,2):QH.CUST.ADDR.1'L#30' ; CRT CRT.VAR
+      END
+      CRT.VAR = @(13,2):QH.SALE.TYPE:@(39):STATUS.DESC'L#7' ; CRT CRT.VAR:
+      BEGIN CASE
+
+         CASE (COST.LEVEL = 3 OR COST.LEVEL = 2) AND NOT(HIDE.COST)
+            IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],4,"","","","","") THEN
+               CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):CPS.ORIG.PR.$"R2#13" ; CRT CRT.VAR:
+               CRT.VAR = @(56,20):CPS.ORIG.PR.%"R2#13" ; CRT CRT.VAR:
+            END ELSE
+               CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):ORIG.PROF.VAL"R2#13" ; CRT CRT.VAR:
+               CRT.VAR = @(56,20):ORIG.MRG"R2#13" ; CRT CRT.VAR:
+            END
+
+         CASE 1
+            CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):" " ; CRT CRT.VAR:
+            CRT.VAR = @(56,20):" " ; CRT CRT.VAR:
+      END CASE
+      IF QH.LUMP.LINES THEN
+         CRT.VAR = @(13,3):QH.SITE.REF'L#54':@(78):NORMAL:@(67):TCREV:" LUMP SUM " ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(13,3):QH.SITE.REF'L#66' ; CRT CRT.VAR
+      END
+      RETURN
+
+READ.TEMP.HEADER:
+
+      BRN.CODE = OCONV(QUOTE.NUMBER,"G0|1")
+      QTE.HDR.KEY = QUOTE.NUMBER
+      RQTE.HDR.KEY = BRN.CODE:"|R"
+      RQTE.HDR.KEY = RQTE.HDR.KEY: OCONV(QTE.HDR.KEY,"G1|1")[2,6]
+      REPRICE = ''
+      MATREAD RQTE.HDR.REC FROM QUOTE.HEADER.FV,RQTE.HDR.KEY THEN
+         KEEP.TEMP = 1
+      END ELSE
+         MAT RQTE.HDR.REC = MAT QTE.HDR.REC
+         RQH.AMENDED.DATE = ITODAY
+      END
+      READ BRN.QUOTE.TYPE.DEFAULT.REC FROM BRN.DETAIL.FV,QTE.HDR.KEY[1,4] THEN
+         IF RQH.QUOTE.TYPE # '' THEN
+            LOCATE RQH.QUOTE.TYPE IN BRN.QUOTE.TYPE.DEFAULT.REC<171> SETTING POS THEN
+               PERIOD = BRN.QUOTE.TYPE.DEFAULT.REC<172,POS>
+            END
+         END
+      END ELSE
+         BRN.QUOTE.TYPE.DEFAULT.REC = ''
+      END
+
+      IF PERIOD = '' THEN
+         READ REG.QUOTE.TYPE.DEFAULT.REC FROM REGION.DETAIL.FV,BRN.QUOTE.TYPE.DEFAULT.REC<13> THEN
+            IF RQH.QUOTE.TYPE # '' THEN
+               LOCATE RQH.QUOTE.TYPE IN REG.QUOTE.TYPE.DEFAULT.REC<31> SETTING POS THEN
+                  PERIOD = REG.QUOTE.TYPE.DEFAULT.REC<32,POS>
+               END
+            END
+         END ELSE
+            REG.QUOTE.TYPE.DEFAULT.REC = ''
+         END
+      END
+
+      IF PERIOD = '' THEN
+         BRAND.CODE = BRN.QUOTE.TYPE.DEFAULT.REC<65>[1,1]
+         READ BRD.QUOTE.TYPE.DEFAULT.REC FROM BRAND.DETAIL.FV,BRAND.CODE THEN
+            IF RQH.QUOTE.TYPE # '' THEN
+               LOCATE RQH.QUOTE.TYPE IN BRD.QUOTE.TYPE.DEFAULT.REC<29> SETTING POS THEN
+                  PERIOD = BRD.QUOTE.TYPE.DEFAULT.REC<30,POS>
+               END ELSE
+                  PERIOD = 60
+               END
+            END ELSE
+               PERIOD = 60
+            END
+         END ELSE
+            BRD.QUOTE.TYPE.DEFAULT.REC = ''
+            PERIOD = 60
+         END
+      END
+      IF RQH.NO.OF.LINES = '' OR RQH.NO.OF.LINES = 0 THEN
+         CRT.VAR = @(0,22):'THERE ARE NO LINES TO REPRICE FOR THIS QUOTE - HIT RETURN.' ; CRT CRT.VAR:
+         INPUT ABC:
+         END.OF.PROCESSING = 1
+         RETURN
+      END
+
+      TEMP.DATE = OCONV(RQH.AMENDED.DATE,"D2/")
+      FIRST.PAGE = 1
+      THIS.PAGE = 1
+      LAST.PAGE = INT((QH.NO.OF.LINES/11) + 0.99)
+      CRT.VAR = @(20,4):'*** TEMPORARY QUOTE ':TEMP.DATE:' ***':@(60):DIMNL:'Page: ':NORM:THIS.PAGE:DIMNL:' Of: ':NORM:LAST.PAGE ; CRT CRT.VAR:
+
+      READ QUOTE.PMC.REC FROM POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE ELSE
+         QUOTE.PMC.ID = RQTE.HDR.KEY[1,5]:"Q":RQTE.HDR.KEY[7,6]
+         READ QUOTE.PMC.REC FROM POS.MARGIN.CONFIRMED.FV,QUOTE.PMC.ID:"*":QH.QTE.DATE ELSE
+            QUOTE.PMC.REC = ''
+         END
+         WRITE QUOTE.PMC.REC ON POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE
+      END
+
+      YMIN = 7
+      YMAX = 17
+      GOSUB PREPARE.PACK.SCREEN.COORDINATES:
+      RETURN
+
+****************************************************************************
+***********************
+READ.AND.REPRICE.LINES:
+***********************
+* --- Loop round each line on the quote ---
+*
+      IF TP1.PRICE.CHECK THEN
+         MATBUILD ORIG.QTE.HDR.REC FROM QTE.HDR.REC
+      END
+*
+      QUOTE.SA.CB.INTERNAL = 0
+      QUOTE.SA.CB.EXTERNAL = 0
+
+      FOR II = 1 TO QH.NO.OF.LINES
+         QTE.LINE.KEY = II"R%3":"|":QTE.HDR.KEY
+         RQTE.LINE.KEY = II"R%3":"|":RQTE.HDR.KEY
+
+         MATREAD RQTE.LINE.REC FROM QUOTE.LINE.FV,RQTE.LINE.KEY ELSE
+            MATREAD RQTE.LINE.REC FROM QUOTE.LINE.FV,QTE.LINE.KEY ELSE
+               CALL ERR("Line " : II : " for this quote missing from QUOTE-LINE","")
+            END
+
+            RQL.PREV.PRICE = RQL.PRICE
+            RQL.PREV.PRICE.UOM = RQL.PRICE.UOM
+            RQL.PREV.QTY = RQL.QTY
+            RQL.PREV.QTY.UOM = RQL.QTY.UOM
+            RQL.PREV.PRICE.DATE = RQL.PRICE.DATE
+            RQL.PREV.PRICE.USERID = RQL.PRICE.USERID
+         END
+         MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV,QTE.LINE.KEY ELSE
+            MAT QTE.LINE.REC = ''
+         END
+*
+* Store the quote lines so we can restore later if need be
+*
+         IF TP1.PRICE.CHECK THEN
+            MATBUILD QTE.LINE.ARRAY(II) FROM QTE.LINE.REC
+         END
+*
+         CALL SQ.REPRICE.ALLOWED(REPRICE, PROD.DESC, MAT RQTE.LINE.REC, '', '', '')
+*
+* --- Now get new cost price for qty quoted ---
+*
+         IF NOT(REPRICE) AND RQL.PROD.CODE MATCHES VALID.PRODUCT.MASK AND RQL.QTY # "" AND RQL.MAN.IND # 'Y' THEN
+            MAIN.UOM = PF.MST.MAIN.UOM
+            ALT.UOM.C = ''
+            ALT.UOM.F = ''
+            ALT.CNT = DCOUNT(PF.MST.ALT.UOM,VM)
+            FOR ALT.LOOP = 1 TO ALT.CNT
+               ALT.UOM.C<1,ALT.LOOP> = PF.MST.ALT.UOM<1,ALT.LOOP>
+               ALT.UOM.F<1,ALT.LOOP> = PF.MST.ALT.UOM.FACT<1,ALT.LOOP> / 10000
+            NEXT ALT.LOOP
+            IF RQL.TIMBER.LINES GE 1 THEN
+               GOSUB STRIP.OUT.TE
+            END
+         END
+* To capture the line number for manual lines
+         IF RQL.MAN.IND = 'Y' AND PRESENT.REPRICE.QUOTE THEN
+            READV DUMMY.REC FROM QUOTE.LINE.FV,RQTE.LINE.KEY,1 ELSE
+               MANUAL.LINE<1,-1> = II
+            END
+         END
+* New rule for quote repricing
+         IF PRESENT.REPRICE.QUOTE AND REPRICE THEN
+            GOSUB GET.PRICE.DETAILS
+            GOSUB GET.TP1.DETAILS
+* If price is changed.
+            IF RQL.PRICE # PRICE.SQ THEN
+               PRICE.CHANGED = TRUE
+               IF RQL.PRICE < PRICE.SQ THEN
+                  PRICE.INCREASE = TRUE
+               END ELSE
+                  PRICE.DECREASE = TRUE
+               END
+            END
+            GOSUB NEW.RULE.SUB
+         END ELSE
+            IF REPRICE THEN
+*       Cost different on quote line to the product file cost
+               IF RQL.COST.PRICE = RQL.PROD.COST THEN
+                  AMENDED.COST = FALSE
+               END ELSE
+                  AMENDED.COST = TRUE
+               END
+
+               MAIN.UOM = PF.MST.MAIN.UOM
+               ALT.UOM.C = ''
+               ALT.UOM.F = ''
+               ALT.CNT = DCOUNT(PF.MST.ALT.UOM,VM)
+               FOR ALT.LOOP = 1 TO ALT.CNT
+                  ALT.UOM.C<1,ALT.LOOP> = PF.MST.ALT.UOM<1,ALT.LOOP>
+                  ALT.UOM.F<1,ALT.LOOP> = PF.MST.ALT.UOM.FACT<1,ALT.LOOP> / 10000
+               NEXT ALT.LOOP
+               IF RQL.TIMBER.LINES GE 1 THEN
+                  GOSUB STRIP.OUT.TE
+               END
+
+* Subroutine determines if price information should be used from the
+* PF.BRN.COSTS.AND.PRICES file or the PF.PRODUCT.MASTER. This will
+* be detemined by the return value of LEVEL.USED.FLAG
+* If "B", use BN.COSTS.AND.PRICES, if "P" use PF-PRODUCT-MASTER
+
+               DPD.REQUIRED.FLAG = ''
+               AUDIT.RECS = ''
+               AUDIT.DATE = ''
+               BCAP.NOT.PRESENT.FLAG = ''
+               LEVEL.USED.FLAG = ''
+               DPD.USED = ''
+               DPD.% = ''
+               COST = ''
+               IF RQL.PROD.CODE MATCHES VALID.PRODUCT.MASK AND RQL.QTY # "" THEN
+                  PTS.COST.FLAG = ''
+                  IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],5,"","","","","") THEN PTS.COST.FLAG = "STANDARD"
+                  CALL GET.PRODUCT.COST(RQL.PROD.CODE,TRM.BRN.CODE,PTS.COST.FLAG,"","",TRUE,MAT PF.PRODUCT.MASTER.REC,MAT PF.BRN.COSTS.AND.PRICES.REC,'',DPD.REQUIRED.FLAG,AUDIT.RECS,AUDIT.DATE,BCAP.NOT.PRESENT.FLAG,LEVEL.USED.FLAG,'',"",DPD.USED,DPD.%,COST.PRICE,COST.PRICE.UOM,'','','','','','','','','','','','','','','','','','','','','','','','','')
+               END ELSE
+                  LEVEL.USED.FLAG = 'P'
+               END
+*
+* Get cost and TP1
+*
+               GOSUB GET.TP1.DETAILS
+*
+               GOSUB ASSIGN.OLD.VALUE
+*
+               BEGIN CASE
+                  CASE TP1.PRICE.CHECK
+*
+* Reprice using list price increase percentage
+*
+                     READV TIER.DETAILS FROM QUOTE.LINE.FV,QTE.LINE.KEY,24 ELSE
+                        TIER.DETAILS = ''
+                     END
+*
+* Only reprice if the line is the correct price method and it is not a fixed
+* price contract and the list price is an increase (not a decrease)
+*
+                     REPRICE.LINE = FALSE
+                     BEGIN CASE
+*                        CASE NOT(RQL.PRICE.METHOD MATCHES "TL":VM:"CP":VM:"AC":VM:"LS":VM:"SL")
+*                           REPRICE.LINE = FALSE
+                        CASE RQL.PRICE.OBTAINED = 'CR'
+                           REPRICE.LINE = FALSE
+                        CASE TP1 > RQL.TP1.PRICE OR (TIER.DETAILS<1,1> EQ '' AND TIER1)
+                           REPRICE.LINE = TRUE
+                     END CASE
+*
+                     IF REPRICE.LINE THEN
+                        KEEP.TEMP = TRUE
+                        IF NUM(RQL.TP1.PRICE) AND RQL.TP1.PRICE GT 0 THEN
+                           INC.% = TP1 / RQL.TP1.PRICE
+                        END ELSE
+                           INC.% = 0
+                        END
+                        PRICE = (PRICE * INC.%)
+                        CHANGED = "PRICE"
+*
+* Some brands do not want to do the CSA check
+*
+
+                        IF IGNORE.CSA = 'N' OR IGNORE.CSA = '' THEN
+                           GOSUB CHECK.PRICE.DOESNT.EXCEED.CSA
+                        END
+*
+* Use manual cost or cost derived from product in price formula
+*
+                        IF AMENDED.COST THEN
+*
+* The cost has manually been changed on the quote so we must use that cost
+* rather than the product cost
+*
+                           IF COST > RQL.PROD.COST THEN
+*
+* The cost has changed so increase the manual cost by the same percentage
+*
+                              COST.INC.% = COST / RQL.PROD.COST
+                              RQL.COST.PRICE = (RQL.COST.PRICE * COST.INC.%)
+                           END
+*
+                           FORMULA.COST = RQL.COST.PRICE
+                        END ELSE
+                           FORMULA.COST = COST
+                        END
+*
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,FORMULA.COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+                        IF RQL.PRICE.METHOD = "LS" THEN
+                           IF KEEP.TEMP THEN
+                              RQL.PRFTMRG = PR%
+                           END
+                        END
+                     END
+                  CASE RQL.PRICE.METHOD = "TL"
+*               If TP1 has increased or COST has increased, reprice
+                     READV TIER.DETAILS FROM QUOTE.LINE.FV,QTE.LINE.KEY,24 ELSE
+                        TIER.DETAILS = ''
+                     END
+                     IF RQL.TP1.PRICE < TP1 OR (TIER.DETAILS<1,1> EQ '' AND TIER1) THEN
+                        KEEP.TEMP = TRUE
+                        INC.% = TP1 / RQL.TP1.PRICE
+                        PRICE = (PRICE * INC.%)
+                        CHANGED = "PRICE"
+                        GOSUB CHECK.PRICE.DOESNT.EXCEED.CSA
+
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+                     END ELSE
+                        IF RQL.PROD.COST < COST THEN
+                           KEEP.TEMP = TRUE
+                           INC.% = COST/RQL.PROD.COST
+                           PRICE = (PRICE * INC.%)
+                           CHANGED = "PRICE"
+                           GOSUB CHECK.PRICE.DOESNT.EXCEED.CSA
+
+                           CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+                           CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+                        END
+                     END
+                  CASE RQL.PRICE.METHOD = "CP"
+*               If COST has increased, reprice
+                     IF RQL.PROD.COST < COST THEN
+                        INC.% = COST/RQL.PROD.COST
+                        PRICE = (PRICE * INC.%)
+                        KEEP.TEMP = 1
+                        CHANGED = "PRICE"
+
+                        GOSUB CHECK.PRICE.DOESNT.EXCEED.CSA
+
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+                     END
+
+                  CASE RQL.PRICE.METHOD = "AC"
+*               If COST has increased, reprice
+                     IF RQL.PROD.COST < COST THEN
+                        KEEP.TEMP = 1
+                        INC.% = COST/RQL.PROD.COST
+                        PRICE = (PRICE * INC.%)
+                        CHANGED = "PRICE"
+                        GOSUB CHECK.PRICE.DOESNT.EXCEED.CSA
+
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+                     END
+
+                  CASE RQL.PRICE.METHOD = "LS"
+*               If TP1 has changed or COST has changed, update COST/TP1
+                     READV TIER.DETAILS FROM QUOTE.LINE.FV,QTE.LINE.KEY,24 ELSE TIER.DETAILS = ''
+                     IF RQL.TP1.PRICE # TP1 OR (TIER.DETAILS<1,1> EQ '' AND TIER1) THEN
+                        KEEP.TEMP = TRUE
+                        CHANGED = "PRICE"
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+                        CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+                     END ELSE
+                        IF RQL.PROD.COST # COST THEN
+                           KEEP.TEMP = TRUE
+                           CHANGED = "PRICE"
+                           CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+                           CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+                        END
+                     END
+                     IF KEEP.TEMP THEN
+                        RQL.PRFTMRG = PR%
+                     END
+               END CASE
+*
+               GOSUB SORT.HEADER.LINE.DETAILS
+            END
+         END
+         IF (RQL.PROD.CODE[1,1] = 'S' AND RQL.QTY = "" AND BRAND.PRICING.METHOD # "K") OR (RQL.PROD.CODE[1,2] = 'PG' AND RQL.QTY = "" AND BRAND.PRICING.METHOD = "K") OR RQL.PROD.CODE = 'H' THEN
+            NEW.PRICE = ''
+         END ELSE
+            IF RQL.PRICE # RQL.PREV.PRICE THEN
+               NEW.PRICE = RQL.PRICE"R2#9"
+            END ELSE
+               NEW.PRICE = ''
+            END
+            IF NEW.PRICE # QL.NEW.PRICE THEN
+* Assign the line no to PRICE.CHANGE.LINE if newprice and QL.NEW.PRICE
+* are same.
+               PRICE.CHANGE.LINE = II
+            END
+         END
+         IF RQL.PRICE # RQL.PREV.PRICE THEN
+            NEWPRICE.LINE = II
+         END
+         MAT ORDER.LINE.REC = ""
+         MAT ORDER.HEADER.REC = ""
+         CUST.CODE = RQH.CUST.CODE
+         OH.CONT.MAJOR.NO = QH.CONT.MAJOR.NO
+         OL.PROD.CODE = RQL.PROD.CODE
+         OL.ORD.QTY.UOM = RQL.QTY.UOM
+         OL.ORD.QTY = RQL.QTY
+         OL.ORD.GOOD.AMT = RQL.EXT.PRICE
+         OL.COSTSALE = RQL.COSTSALE
+         OL.GD.FT.RT = RQL.GD.FT.RT
+         OL.SD.CAT.CODE = QL.PACK.NO
+         OL.ICS.AGREEMENT.NO = QL.ICS.AGREEMENT.NO
+
+         CALL ED.CHECK.AND.CALCULATE.CLAIMBACK("ORDER",MAT ORDER.HEADER.REC,MAT ORDER.LINE.REC,RQH.SALE.TYPE,"","",CB.FOUND,EXT.CB.VALUE,"","",INT.CB.VALUE,TRM.BRN.CODE,"",CL.BACK.KEY,"","",CLAIMBACK.DETAILS)
+
+         IF CB.FOUND THEN
+            QUOTE.SA.CB.INTERNAL += INT.CB.VALUE
+            RQL.SA.CB.INTERNAL.VALUE = INT.CB.VALUE
+            IF RQL.SA.CB.INTERNAL.VALUE # QL.SA.CB.INTERNAL.VALUE THEN
+               KEEP.TEMP = TRUE
+            END
+            IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],6,"","","","","") THEN
+               QUOTE.SA.CB.EXTERNAL += EXT.CB.VALUE
+            END
+            RQL.SA.CB.VALUE = EXT.CB.VALUE
+            IF RQL.SA.CB.VALUE # QL.SA.CB.VALUE<1,1> THEN
+               KEEP.TEMP = TRUE
+            END
+
+* Ensure 'backup' record has all claim back details
+            RQL.SA.CB.VALUE<1,2> = CL.BACK.KEY
+            RQL.SA.CB.VALUE<1,3> = CLAIMBACK.DETAILS<1>
+            RQL.SA.CB.VALUE<1,4> = CLAIMBACK.DETAILS<2>
+            RQL.SA.CB.VALUE<1,5> = CLAIMBACK.DETAILS<3>
+            RQL.SA.CB.VALUE<1,6> = CLAIMBACK.DETAILS<4>
+            RQL.SA.CB.VALUE<1,7> = CLAIMBACK.DETAILS<5>
+         END
+         REBATE.FOUND = 'N'              ; * Rebate flag
+         REBATE.VALUE = 0                ; * to store the rebate value
+* Checks for valid product code and valid ordered quantity
+         IF RQL.PROD.CODE MATCHES VALID.PRODUCT.MASK AND RQL.QTY > 0 THEN
+* Only the products can be passed for rebate calculation,
+* Header lines, SR lines and Total line can't be passed
+            CALL BS.CHECK.AND.CALCULATE.REBATE('QUOTE',RQH.SALE.TYPE,'','','',REBATE.FOUND,REBATE.VALUE,'','',MAT RQTE.HDR.REC,MAT RQTE.LINE.REC,'','','','','','')
+* Rebate value is updated to the reprice quote line in the two
+* decimal format
+            RQL.CUSTOMER.RATING = REBATE.VALUE "R2"
+         END
+
+         IF NEW.PRICE # "" AND RQL.MAN.IND NE "Y" THEN
+            GOSUB MINIMUM.MARGIN.CHECK
+         END
+
+         IF RQL.TIMBER.LINES GE 1 THEN
+            GOSUB ADD.BACK.TE
+            TE.FLAG = 1
+            TE.IND = '* '
+         END ELSE
+            TE.IND = '  '
+         END
+
+         IF RQL.PROD.CODE = 'H' THEN
+            PLINE<II,1> = " ":II"R%3":"  ":PROD.DESC"L#60"
+            PLINE<II,2> = ""
+            TLINE<II,1> = " ":II"R%3":"  ":"Subheading Line"
+            TLINE<II,2> = ""
+         END ELSE
+
+            IF RQL.PROD.CODE = "T" THEN
+               PLINE<II,1> = " ":II"R%3":"  ":PROD.DESC"L#60"
+               PLINE<II,2> = ""
+               TLINE<II,1> = " ":II"R%3":"  ":"Sub Total Line"
+               TLINE<II,2> = ""
+            END ELSE
+               IF (RQL.PROD.CODE[1,1] = 'S' AND RQL.QTY = "" AND BRAND.PRICING.METHOD # "K") OR (RQL.PROD.CODE[1,2] = 'PG' AND RQL.QTY = "" AND BRAND.PRICING.METHOD = "K") THEN
+                  PLINE<II,1> = " ":II"R%3":"  ":RQL.PROD.CODE'L#7':" ":PROD.DESC"L#40":""'L#5':"List Less "
+                  PLINE<II,2> = RQL.TP1.LESS.%"R2#6":"%"
+                  TLINE<II,1> = " ":II"R%3":"  ":RQL.PROD.CODE'L#7':" ":PROD.DESC"L#24":""'L#21':"List Less "
+                  TLINE<II,2> = PLINE<II,2>
+               END ELSE
+
+                  IF RQL.OUT.GM = "Y" AND RQL.LINE.AUTH.ID = "" THEN
+                     PLINE<II,1> = TCREV :II"R%3":"  ":RQL.PROD.CODE'L#6':" ":PROD.DESC"L#40"
+                     TLINE<II,1> = TCREV :II"R%3":"  ":RQL.PROD.CODE'L#6':" ":PROD.DESC"L#25"
+                     IF RQL.PRICE.METHOD = "LS" AND FIELD(RQL.PACK.NO,'*',3)[1,2] = 'PK' THEN
+                        PLINE<II,2> = "  ":'Pack'"R#9":TE.IND:NEW.PRICE"R#9":" ":RQL.QTY.UOM"R#3"
+                        TLINE<II,2> = "  ":RQL.QTY"R2#9":" ":RQL.QTY.UOM"R#3":"  ":'Pack'"R#9":TE.IND:NEW.PRICE"R#9":" ":RQL.PRICE.UOM"R#3"
+                     END ELSE
+                        PLINE<II,2> = "  ":RQL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":RQL.QTY.UOM"R#3"
+                        TLINE<II,2> = "  ":RQL.QTY"R2#9":" ":RQL.QTY.UOM"R#3":"  ":RQL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":RQL.PRICE.UOM"R#3"
+                     END
+                  END ELSE
+                     PLINE<II,1> = " ":II"R%3":"  ":RQL.PROD.CODE'L#6':" ":PROD.DESC"L#40"
+                     TLINE<II,1> = " ":II"R%3":"  ":RQL.PROD.CODE'L#6':" ":PROD.DESC"L#25"
+                     IF RQL.PRICE.METHOD = "LS" AND FIELD(RQL.PACK.NO,'*',3)[1,2] = 'PK' THEN
+                        PLINE<II,2> = "  ":'Pack'"R#9":TE.IND:NEW.PRICE"R#9":" ":RQL.PRICE.UOM"R#3"
+                        TLINE<II,2> = "  ":RQL.QTY"R2#9":" ":RQL.QTY.UOM"R#3":"  ":'Pack'"R#9":TE.IND:NEW.PRICE"R#9":" ":RQL.PRICE.UOM"R#3"
+                     END ELSE
+                        PLINE<II,2> = "  ":RQL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":RQL.PRICE.UOM"R#3"
+                        TLINE<II,2> = "  ":RQL.QTY"R2#9":" ":RQL.QTY.UOM"R#3":"  ":RQL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":RQL.PRICE.UOM"R#3"
+                     END
+                  END
+               END
+            END
+         END
+
+         YDISP = II + YMIN -1
+
+         IF QH.PACK.XREF THEN
+            SAVE.II = II
+            IF UNASSIGNED(SAVE.YDISP) THEN SAVE.YDISP = NULL
+            IF SAVE.YDISP THEN YDISP = SAVE.YDISP + 1
+            IF YDISP GT 17 THEN II = 12  ; * stop further lines being displayed.
+         END
+
+         IF II < 12 THEN
+            CRT.VAR = @(79,YDISP):NORM ; CRT CRT.VAR:
+            CRT.LINE = TLINE<II,1>:TLINE<II,2>
+* Strip out TCREV prior to chopping screen line to 79 characters
+* n.b. Both TCREV and NORMAL are strings of MORE THAN 1 character!!
+            HIGHLIGHT.CRT.VAR = CHANGE(CRT.LINE,TCREV,"")
+            IF HIGHLIGHT.CRT.VAR # CRT.LINE THEN
+               HIGHLIGHT.CRT.VAR = @(0,YDISP):TCREV:HIGHLIGHT.CRT.VAR'L#78'
+            END ELSE
+               HIGHLIGHT.CRT.VAR = @(0,YDISP):HIGHLIGHT.CRT.VAR'L#79'
+            END
+            CRT HIGHLIGHT.CRT.VAR:
+
+            IF QH.PACK.XREF AND ATT.PACK.DESC<II> NE NULL THEN
+               YDISP+=1
+               CRT.VAR = @(0,YDISP):NORMAL:@(-4) ; CRT CRT.VAR
+               IF PRINT.DESCS THEN
+                  CRT.VAR = @(5,YDISP):NORMAL:ATT.PACK.DESC.LONG<II> 'L#75' ; CRT CRT.VAR
+               END ELSE
+                  CRT.VAR = @(5,YDISP):NORMAL:ATT.PACK.DESC<II> 'L#75' ; CRT CRT.VAR
+               END
+            END
+            SAVE.YDISP = YDISP
+         END
+
+         IF QH.PACK.XREF THEN II = SAVE.II
+
+         GOSUB START.TRANS
+         FOR X = 1 TO RQL.TIMBER.LINES
+            READ TE.REC FROM TIMBER.LINE.FV,QTE.LINE.KEY:'*':X THEN
+               WRITE TE.REC TO TIMBER.LINE.FV,RQTE.LINE.KEY:'*':X
+            END
+         NEXT X
+         MATWRITE RQTE.LINE.REC ON QUOTE.LINE.FV,RQTE.LINE.KEY
+         MATWRITE RQTE.HDR.REC ON QUOTE.HEADER.FV,RQTE.HDR.KEY
+         WRITE " " TO WS.QUOTE.CHANGES.FV, RQTE.LINE.KEY
+
+         GOSUB END.TRANS
+
+      NEXT II                            ; * EOF 489
+
+      IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],7,"","","","","") THEN
+         CPS.REP.COST.VALUE = (RQH.COST.VALUE - QUOTE.SA.CB.INTERNAL)
+         IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],8,"","","","","") THEN
+            CPS.REP.COST.VALUE -= QUOTE.SA.CB.EXTERNAL
+         END
+         CPS.REP.PR.$ = (RQH.TOTAL.VALUE - CPS.REP.COST.VALUE)
+         IF (RQH.TOTAL.VALUE) THEN
+            CPS.REP.PR.% = (CPS.REP.PR.$ / RQH.TOTAL.VALUE) * 100
+         END ELSE
+            CPS.REP.PR.% = 0
+         END
+      END
+      BEGIN CASE
+
+         CASE COST.LEVEL = 3 AND NOT(HIDE.COST)
+            IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],9,"","","","","") THEN
+               CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):CPS.REP.PR.$"R2#13":@(56):CPS.REP.PR.%"R2#13" ; CRT CRT.VAR:
+            END ELSE
+               CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):RQH.PROFIT.VALUE"R2#13":@(56):RQH.PR.MRG"R2#13" ; CRT CRT.VAR:
+            END
+
+         CASE COST.LEVEL = 2 AND NOT(HIDE.COST)
+* If cost level=2 and local profit < company profit use local profit
+            IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],10,"","","","","") THEN
+               CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):CPS.REP.PR.$"R2#13":@(56):CPS.REP.PR.%"R2#13" ; CRT CRT.VAR:
+            END ELSE
+               IF RQH.PROFIT.VALUE LT RQH.COMPANY.PROFIT.VALUE THEN
+                  CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):RQH.PROFIT.VALUE"R2#13":@(56):RQH.PR.MRG"R2#13" ; CRT CRT.VAR:
+               END ELSE
+                  CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):RQH.COMPANY.PROFIT.VALUE"R2#13":@(56):RQH.COMPANY.PR.MRG"R2#13" ; CRT CRT.VAR:
+               END
+            END
+
+         CASE 1
+            CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):" ":@(56):" " ; CRT CRT.VAR:
+      END CASE
+      IF TE.FLAG = 1 THEN
+         CRT.VAR = @(20,18):'* - PRICING INCLUDES TIMBER EXTRAS' ; CRT CRT.VAR
+      END
+
+      RETURN
+
+END.OF.SCREEN.PROCESSING:
+
+* ---- Now main selection bar ----
+
+      CRT.VAR = @(79,21): NORMAL :@(0,21): ULINE ; CRT CRT.VAR:
+* Display Next, Prev, Goto options if number of quote lines greater than 11
+      IF QH.NO.OF.LINES GT 11 THEN
+         SEL.WORDS = "Accept reprice": VM :"ignOre reprice": VM :"Line": VM :"Toggle": VM :"Next": VM :"Prev": VM :"Goto"
+         SEL.ABBRV = "A" :VM: "O" :VM: "L" :VM: "T" :VM: "N" :VM: "P" :VM: "G"
+         SEL.RTNS = "Accept": VM :"Ignore": VM :"Line": VM :"Toggle": VM :"Next": VM :"Prev": VM :"Goto"
+         SEL.HELP = ''
+         SEL.HELP<1,3> = "Choose a line number to select"
+         SEL.HELP<1,4> = "Toggle for full description or quantities"
+         SEL.HELP<1,5> = "Displays next page"
+         SEL.HELP<1,6> = "Displays previous page"
+         SEL.HELP<1,7> = "Go to page number entered"
+         SEL.HELP<1,1> = "Accept repricing of all the Quote lines"
+         SEL.HELP<1,2> = "Exit this screen without keeping the changes"
+         LOWER.RNG = 1
+         HIGHER.RNG = QH.NO.OF.LINES
+         CRT.VAR = @(60,4):DIMNL:'Page: ':NORM:THIS.PAGE:DIMNL:' Of: ':NORM:LAST.PAGE ; CRT CRT.VAR:
+         SEL.NUM.PROMPT = ""
+         SEL.NUM.PROMPT<1,3> = "Enter Line Number to be selected : "
+         SEL.NUM.PROMPT<2,3> = "R#":LEN(HIGHER.RNG)
+         SEL.NUM.PROMPT<3,3> = ""
+         SEL.NUM.PROMPT<4,3> = "0N"
+         SEL.NUM.PROMPT<5,3> = 0
+         SEL.NUM.PROMPT<6,3> = 0
+         SEL.NUM.PROMPT<7,3> = "Enter Line number in the range ":LOWER.RNG:" to ":HIGHER.RNG
+         SEL.NUM.PROMPT<8,3> = LOWER.RNG:"*":HIGHER.RNG
+         SEL.NUM.PROMPT<1,7> = "Enter Page Number to be selected : "
+         SEL.NUM.PROMPT<2,7> = "R#":LEN(LAST.PAGE)
+         SEL.NUM.PROMPT<3,7> = ""
+         SEL.NUM.PROMPT<4,7> = "0N"
+         SEL.NUM.PROMPT<5,7> = 0
+         SEL.NUM.PROMPT<6,7> = 0
+         SEL.NUM.PROMPT<7,7> = "Enter Page number in the range ":FIRST.PAGE:" to ":LAST.PAGE
+         SEL.NUM.PROMPT<8,7> = FIRST.PAGE:"*":LAST.PAGE
+      END ELSE
+         SEL.WORDS = "Accept reprice": VM :"ignOre reprice": VM :"Line": VM :"Toggle"
+         SEL.ABBRV = "A" :VM: "O" :VM: "L" :VM: "T"
+         SEL.RTNS = "Accept": VM :"Ignore": VM :"Line": VM :"Toggle"
+         SEL.HELP = ''
+         SEL.HELP<1,1> = "Accept repricing of all the Quote lines"
+         SEL.HELP<1,2> = "Exit this screen without keeping the changes"
+         SEL.HELP<1,3> = "Choose a line number to select"
+         SEL.HELP<1,4> = "Toggle for full description or quantities"
+         LOWER.RNG = 1
+         HIGHER.RNG = QH.NO.OF.LINES
+         CRT.VAR = @(60,4):DIMNL:'Page: ':NORM:THIS.PAGE:DIMNL:' Of: ':NORM:LAST.PAGE ; CRT CRT.VAR:
+         SEL.NUM.PROMPT = ""
+         SEL.NUM.PROMPT<1,3> = "Enter Line Number to be selected : "
+         SEL.NUM.PROMPT<2,3> = "R#":LEN(HIGHER.RNG)
+         SEL.NUM.PROMPT<3,3> = ""
+         SEL.NUM.PROMPT<4,3> = "0N"
+         SEL.NUM.PROMPT<5,3> = 0
+         SEL.NUM.PROMPT<6,3> = 0
+         SEL.NUM.PROMPT<7,3> = "Enter Line number in the range ":LOWER.RNG:" to ":HIGHER.RNG
+         SEL.NUM.PROMPT<8,3> = LOWER.RNG:"*":HIGHER.RNG
+      END
+      RESP = ""
+      START.LOC = 1
+      CTL.ALLOWED = "/":VM:"<"
+      CONTROL = ""
+      LOOP UNTIL CONTROL # "" DO
+         SEL.NUM.PROMPT<2,4> = "R#":LEN(HIGHER.RNG)
+         SEL.NUM.PROMPT<7,4> = "Enter Line number in the range ":LOWER.RNG:" to ":HIGHER.RNG
+         SEL.NUM.PROMPT<8,4> = LOWER.RNG:"*":HIGHER.RNG
+         CALL LINE.SELECTION(0,22,RESP,START.LOC,SEL.WORDS,SEL.ABBRV,SEL.RTNS,SEL.HELP,CHAR(222),CONTROL,"",CTL.ALLOWED,SEL.NUM.PROMPT,ACTIVATE,"","")
+*
+*------- If no repricing has been done do not keep the temp quote on exit
+*
+         BEGIN CASE
+
+            CASE RESP = "Next" AND NO.PACKS GT 0
+               IF THIS.PAGE # LAST.PAGE THEN
+                  THIS.PAGE += 1
+                  START.LINE = ATT.ARRAY<THIS.PAGE,1>
+                  IF NOT(NUM(START.LINE)) THEN
+                     START.LINE = ATT.ARRAY<THIS.PAGE,2>
+                  END
+* clear extra line used for pack description display.
+                  CRT.VAR = @(0,YMAX+1):NORMAL:@(-4) ; CRT CRT.VAR:
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP = "Prev" AND NO.PACKS GT 0
+               IF THIS.PAGE # 1 THEN
+                  THIS.PAGE -= 1
+                  START.LINE = ATT.ARRAY<THIS.PAGE,1>
+                  IF NOT(NUM(START.LINE)) THEN
+                     START.LINE = ATT.ARRAY<THIS.PAGE,2>
+                  END
+                  IF NOT(NUM(START.LINE)) THEN
+                     START.LINE = ATT.ARRAY<THIS.PAGE,3>
+                  END
+* clear extra line used for pack description display.
+                  CRT.VAR = @(0,YMAX+1):NORMAL:@(-4) ; CRT CRT.VAR:
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP<1,1> = "Goto" AND NO.PACKS GT 0
+               IF FIRST.PAGE # LAST.PAGE THEN
+                  THIS.PAGE = RESP<1,2>
+                  START.LINE = ATT.ARRAY<RESP<1,2>,1>
+                  IF NOT(NUM(START.LINE)) THEN
+                     START.LINE = ATT.ARRAY<RESP<1,2>,2>
+                  END
+* clear extra line used for pack description display.
+                  CRT.VAR = @(0,YMAX+1):NORMAL:@(-4) ; CRT CRT.VAR:
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP = "Next"
+               IF THIS.PAGE # LAST.PAGE THEN
+                  START.LINE = START.LINE + 11
+                  IF START.LINE > HIGHER.RNG THEN
+                     START.LINE = START.LINE - 11
+                  END
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP = "Prev"
+               IF THIS.PAGE # 1 THEN
+                  START.LINE = START.LINE - 11
+                  IF START.LINE < 1 THEN START.LINE = 1
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP<1,1> = "Line"
+               WHICH.LINE = RESP<1,2>
+               RQTE.LINE.KEY = WHICH.LINE"R%3":"|":RQTE.HDR.KEY
+               MATREAD RQTE.LINE.REC FROM QUOTE.LINE.FV,RQTE.LINE.KEY THEN
+* Read timber extras
+                  MAT PASS.TIMBER.LINES = ''
+                  FOR X = 1 TO RQL.TIMBER.LINES
+                     READ PASS.TIMBER.LINES(X) FROM TIMBER.LINE.FV,RQTE.LINE.KEY:'*':X ELSE PASS.TIMBER.LINES(X) = ''
+                  NEXT X
+               END ELSE
+                  MAT RQTE.LINE.REC = ''
+                  MAT PASS.TIMBER.LINES = ''
+               END
+
+               PROD.NON.DISCOUNTABLE = FALSE
+               STATUS = "" ; NON.DISC = "" ; CSA.ALLOW = ""
+               CALL BS.CHECK.NON.DISCOUNTABLE(RQTE.LINE.REC(1),
+                  BRN.REG.CODE,STATUS,NON.DISC,CSA.ALLOW,TRM.BRN.CODE,"","","","","")
+               IF NON.DISC = "Y" THEN PROD.NON.DISCOUNTABLE = TRUE
+
+               BEGIN CASE
+
+                  CASE PROD.NON.DISCOUNTABLE
+                     CALL ERR("YOU CANNOT ADJUST PRICES ON A NON-DISCOUNTABLE PRODUCT","")
+
+                  CASE RQTE.LINE.REC(1) = "H"
+                     CALL ERR("YOU CANNOT ADJUST A HEADING LINE AT THIS POINT","")
+
+                  CASE RQTE.LINE.REC(1) = "T"
+                     CALL ERR("YOU CANNOT ADJUST A SUB TOTAL LINE AT THIS POINT","")
+
+                  CASE RQTE.LINE.REC(49) = "LS"
+                     IF FIELD(RQTE.LINE.REC(43),'*',3)[1,2] = 'PK' THEN
+                        CALL ERR("REPRICE OPTION NOT AVALIABLE FOR PACK LINES.","")
+                     END
+                     IF RQH.LUMP.LINES THEN
+                        CALL ERR("REPRICE OPTION NOT AVALIABLE FOR LUMP LINES, USE LINE DETAIL.","")
+                     END
+
+                  CASE 1
+                     START.LINE = WHICH.LINE
+                     MAT QTE.LINE.REC = MAT RQTE.LINE.REC
+                     READ BEFORE.LINE.REC FROM QUOTE.LINE.FV,RQTE.LINE.KEY ELSE
+                        BEFORE.LINE.REC = ''
+                     END
+                     MATBUILD OLD.HEADER FROM QTE.HDR.REC
+                     MAT QTE.HDR.REC = MAT RQTE.HDR.REC
+                     OLD.QUOTE.NUMBER = QUOTE.NUMBER
+                     QTE.NO = OCONV(QUOTE.NUMBER,"G1|1")
+                     QUOTE.NUMBER = BRN.CODE : "|R" :QTE.NO[2,6]
+                     CALL.MODE = "REPRICE":@VM:MODE
+                     IF (QH.SALE.TYPE = "A" OR QH.SALE.TYPE = "B" OR QH.SALE.TYPE = "C") AND QH.TCC.NO # '' THEN
+                        CC.FLG = 2
+                     END
+
+                     SQ.PRICING.METHOD = RQL.PRICE.METHOD
+                     IF PRESENT.REPRICE.QUOTE THEN
+* To display the line detail message.
+
+                        LOCATE WHICH.LINE IN LINE.MESSAGE<1> SETTING POS.LINE THEN
+                           TEXT.CENTER = (80 - LEN(LINE.MESSAGE<2,POS.LINE>))/2
+                           CALL BS.OE.DSPLY.BOX(10,12,60,3,'','','')
+                           CALL TPCRT(11,13,SPACE(58),'Y','','1','','','')
+                           CALL TPCRT(TEXT.CENTER,13,LINE.MESSAGE<2,POS.LINE>,'Y','','1','','','')
+                           CALL ERR("HIT RETURN TO PROCEED","")
+                        END ELSE
+                           LOCATE WHICH.LINE IN MANUAL.LINE<1> SETTING POS.LINE THEN
+                              MANUAL.MSG = "Not repriced as it is a manually entered line"
+                              TEXT.CENTER = (80 - LEN(MANUAL.MSG))/2
+                              CALL BS.OE.DSPLY.BOX(10,12,60,3,'','','')
+                              CALL TPCRT(11,13,SPACE(58),'Y','','1','','','')
+                              CALL TPCRT(TEXT.CENTER,13,MANUAL.MSG,'Y','','1','','','')
+                              CALL ERR("HIT RETURN TO PROCEED","")
+                           END
+                        END
+                     END
+*
+* View / amend quote lines by calling SQ.LINE.MAINT
+*
+                     LINE.CONTROL = ''
+                     CALL SQ.LINE.MAINT("",START.LINE,LINE.CONTROL,CALL.MODE)
+*
+                     SQ.PRICING.METHOD = ''
+                     IF LINE.CONTROL # '/' THEN
+*
+* The user has not quit out from SQ.LINE.MAIN so process changes
+*
+                        GOSUB START.TRANS
+                        MATREAD QTE.HDR.REC FROM QUOTE.HEADER.FV,QTE.HDR.KEY THEN
+                           QH.PRICE.EXPIRY.DATE = DATE() + PERIOD
+                           IF NOT(TP1.PRICE.CHECK) THEN
+                              QH.REPRICED.DATE = DATE()
+                           END
+                           FOR XX = 1 TO QH.NO.OF.LINES
+                              IF TP1.PRICE.CHECK THEN
+                                 IF QH.REPRICED.DATE # DATE() THEN
+*
+* SQ.LINE.MAINT updates QL.PRICE on the last Q and R common record even if
+* the user did not accept the price, so we need to read in the real Q records
+* and compare them to the saved records to see if the price really was changed
+* by SQ.LINE.MAINT
+*
+                                    TMP.KEY = XX"R%3":'|':CHANGE(RQTE.HDR.KEY,'R','Q')
+                                    READ TMP.QTE.LINE.REC FROM QUOTE.LINE.FV,TMP.KEY ELSE
+                                       TMP.QTE.LINE.REC = ''
+                                    END
+*
+                                    IF QTE.LINE.ARRAY(XX)<5> # TMP.QTE.LINE.REC<5> THEN
+*
+* The QL.PRICE has changed so set the reprice date.
+*
+                                       QH.REPRICED.DATE = DATE()
+                                    END
+                                 END
+                              END
+                              MATREAD RQTE.LINE.REC FROM QUOTE.LINE.FV,XX"R%3":'|':RQTE.HDR.KEY THEN
+                                 FOR X = 1 TO RQL.TIMBER.LINES
+                                    READ TE.REC FROM TIMBER.LINE.FV,XX'R%3':'|':RQTE.HDR.KEY:'*':X THEN
+                                       WRITE TE.REC TO TIMBER.LINE.FV,XX'R%3':'|':QTE.HDR.KEY:'*':X
+                                       DELETE TIMBER.LINE.FV,XX'R%3':'|':RQTE.HDR.KEY:'*':X
+                                    END
+                                 NEXT X
+                              END
+                           NEXT XX
+                           MATWRITE QTE.HDR.REC ON QUOTE.HEADER.FV,QTE.HDR.KEY
+                        END
+                        GOSUB END.TRANS
+                     END
+
+                     QUOTE.NUMBER = OLD.QUOTE.NUMBER
+                     IF LINE.CONTROL = '/' THEN
+                        FOR X = 1 TO QL.TIMBER.LINES
+                           WRITE PASS.TIMBER.LINES(X) TO TIMBER.LINE.FV,RQTE.LINE.KEY:'*':X
+                        NEXT X
+
+                        IF QL.OUT.GM = "Y" AND QL.LINE.AUTH.ID = "" THEN
+                           QH.STATUS = "U"
+                        END
+
+                        QUOTE.NUMBER = OLD.QUOTE.NUMBER
+
+                        READV STATUS.DESC FROM QUOTE.STATUS.FV,QH.STATUS,1 ELSE
+                           STATUS.DESC = ''
+                        END
+
+                        MAT RQTE.HDR.REC = MAT QTE.HDR.REC
+                        MAT RQTE.LINE.REC = MAT QTE.LINE.REC
+
+                        READ AFTER.LINE.REC FROM QUOTE.LINE.FV,RQTE.LINE.KEY ELSE
+                           AFTER.LINE.REC = ''
+                        END
+
+                        GOSUB GET.TOTALS
+
+                        MATPARSE QTE.HDR.REC FROM OLD.HEADER
+
+                        CHANGE.DUPLICATES = 0
+
+                        IF QL.PRICE # QL.PREV.PRICE THEN
+                           GOSUB CHECK.FOR.DUPLICATES
+                        END
+
+                        CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+                        DISPLAY.NO = "R":QUOTE.NUMBER[7,6]
+                        CRT.VAR = @(13,1):DISPLAY.NO'L#7' ; CRT CRT.VAR
+                        IF QH.CUST.CODE NE '' THEN
+                           IF QH.TCC.NO # '' THEN
+                              CRT.VAR = @(32,1):QH.CUST.CODE:"/":QH.TCC.NO:EOL ; CRT CRT.VAR
+                           END ELSE
+                              CRT.VAR = @(32,1):QH.CUST.CODE:EOL ; CRT CRT.VAR
+                           END
+                           CRT.VAR = @(47,1):QH.CUST.NAME'L#30' ; CRT CRT.VAR
+                           CRT.VAR = @(47,2):QH.CUST.ADDR.1'L#30' ; CRT CRT.VAR
+                        END ELSE
+                           CRT.VAR = @(32,1):QH.CUST.NAME:EOL ; CRT CRT.VAR
+                           CRT.VAR = @(47,2):QH.CUST.ADDR.1'L#30' ; CRT CRT.VAR
+                        END
+                        CRT.VAR = @(13,2):QH.SALE.TYPE:@(39):STATUS.DESC'L#7' ; CRT CRT.VAR:
+                        CRT.VAR = @(13,3):QH.SITE.REF ; CRT CRT.VAR:
+                        BEGIN CASE
+                           CASE (COST.LEVEL = 3 OR COST.LEVEL = 2) AND NOT(HIDE.COST)
+                              IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],11,"","","","","") THEN
+                                 CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):CPS.ORIG.PR.$"R2#13" ; CRT CRT.VAR:
+                                 CRT.VAR = @(56,20):CPS.ORIG.PR.%"R2#12" ; CRT CRT.VAR:
+                              END ELSE
+                                 CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):ORIG.PROF.VAL"R2#13" ; CRT CRT.VAR:
+                                 CRT.VAR = @(56,20):ORIG.MRG"R2#12" ; CRT CRT.VAR:
+                              END
+                           CASE 1
+                              CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):" " ; CRT CRT.VAR:
+                              CRT.VAR = @(56,20):" " ; CRT CRT.VAR:
+                        END CASE
+
+                        IF QL.PRICE = QL.PREV.PRICE THEN
+                           NEW.PRICE = ''
+                        END ELSE
+                           NEW.PRICE = QL.PRICE"R2#9"
+                           KEEP.TEMP = 1
+                           IF QL.PREV.PRICE = '' OR QL.PREV.PRICE = 0 THEN
+                              QL.PREV.PRICE = RQL.PRICE
+                              QL.PREV.PRICE.UOM = RQL.PRICE.UOM
+                              QL.PREV.QTY = RQL.QTY
+                              QL.PREV.QTY.UOM = RQL.QTY.UOM
+                           END
+                        END
+
+                        IF QL.TIMBER.LINES GE 1 THEN
+                           TE.FLAG = 1
+                           TE.IND = '* '
+                        END ELSE
+                           TE.IND = '  '
+                        END
+
+                        IF (QL.PROD.CODE[1,1] = 'S' AND QL.QTY = "" AND BRAND.PRICING.METHOD # "K") OR (QL.PROD.CODE[1,2] = 'PG' AND QL.QTY = "" AND BRAND.PRICING.METHOD = "K") THEN
+                           PLINE<START.LINE,2> = QL.TP1.LESS.%"R2#6":"%"
+                           TLINE<START.LINE,2> = PLINE<START.LINE,2>
+                        END ELSE
+                           IF QL.OUT.GM = "Y" AND QL.LINE.AUTH.ID = "" THEN
+                              HIGHLIGHT.VAR = CHANGE(PLINE<START.LINE,1>,TCREV,"")
+                              IF HIGHLIGHT.VAR # PLINE<START.LINE,1> THEN
+                                 PLINE<START.LINE,1> = TCREV:HIGHLIGHT.VAR
+                              END ELSE
+                                 PLINE<START.LINE,1> = TCREV:PLINE<START.LINE,1>[2,99]
+                              END
+
+                              PLINE<START.LINE,2> = "  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.QTY.UOM"R#3"
+
+                              HIGHLIGHT.VAR = CHANGE(TLINE<START.LINE,1>,TCREV,"")
+                              IF HIGHLIGHT.VAR # TLINE<START.LINE,1> THEN
+                                 TLINE<START.LINE,1> = TCREV:HIGHLIGHT.VAR
+                              END ELSE
+                                 TLINE<START.LINE,1> = TCREV:TLINE<START.LINE,1>[2,99]
+                              END
+
+                              TLINE<START.LINE,2> = "  ":QL.QTY"R2#9":" ":QL.QTY.UOM"R#3":"  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.PRICE.UOM"R#3"
+                           END ELSE
+                              HIGHLIGHT.VAR = CHANGE(PLINE<START.LINE,1>,TCREV,"")
+                              IF HIGHLIGHT.VAR # PLINE<START.LINE,1> THEN
+                                 PLINE<START.LINE,1> = " ":HIGHLIGHT.VAR
+                              END
+
+                              PLINE<START.LINE,2> = "  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.PRICE.UOM"R#3"
+
+                              HIGHLIGHT.VAR = CHANGE(TLINE<START.LINE,1>,TCREV,"")
+                              IF HIGHLIGHT.VAR # TLINE<START.LINE,1> THEN
+                                 TLINE<START.LINE,1> = " ":HIGHLIGHT.VAR
+                              END
+
+                              TLINE<START.LINE,2> = "  ":QL.QTY"R2#9":" ":QL.QTY.UOM"R#3":"  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.PRICE.UOM"R#3"
+                           END
+
+                        END
+                        IF CHANGE.DUPLICATES = 1 THEN
+                           GOSUB CHANGE.DUPLICATES
+                        END
+*
+                        GOSUB START.TRANS
+                        MATWRITE QTE.LINE.REC ON QUOTE.LINE.FV, RQTE.LINE.KEY
+                        MATWRITE RQTE.HDR.REC ON QUOTE.HEADER.FV,RQTE.HDR.KEY
+
+                        GOSUB END.TRANS
+                        SV.RQH.STATUS = RQH.STATUS
+                        GOSUB CHECK.TICKET.MIN.MARGINS
+                        IF SV.RQH.STATUS # RQH.STATUS THEN
+                           MATWRITE RQTE.HDR.REC ON QUOTE.HEADER.FV,RQTE.HDR.KEY
+                           READV STATUS.DESC FROM QUOTE.STATUS.FV,RQH.STATUS,1 ELSE
+                              STATUS.DESC = ''
+                           END
+                           CRT.VAR = @(39,2):STATUS.DESC'L#7' ; CRT CRT.VAR:
+
+                           SV.RQTE.LINE.KEY = RQTE.LINE.KEY
+                           SV.START.LINE = START.LINE
+                           FOR START.LINE = 1 TO QH.NO.OF.LINES
+                              RQTE.LINE.KEY = START.LINE"R%3":"|":RQTE.HDR.KEY
+                              MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV, RQTE.LINE.KEY ELSE
+                                 MAT QTE.LINE.REC = ''
+                              END
+
+                              IF (QL.PROD.CODE[1,1] = 'S' AND QL.QTY = "" AND BRAND.PRICING.METHOD # "K") OR (QL.PROD.CODE[1,2] = 'PG' AND QL.QTY = "" AND BRAND.PRICING.METHOD = "K") OR QL.PROD.CODE = 'H' THEN
+                                 NEW.PRICE = ''
+                              END ELSE
+                                 IF QL.PRICE # QL.PREV.PRICE THEN
+                                    NEW.PRICE = QL.PRICE"R2#9"
+                                 END ELSE
+                                    NEW.PRICE = ''
+                                 END
+                              END
+
+                              IF QL.TIMBER.LINES GE 1 THEN
+                                 TE.FLAG = 1
+                                 TE.IND = '* '
+                              END ELSE
+                                 TE.IND = '  '
+                              END
+
+                              IF (QL.PROD.CODE[1,1] = 'S' AND QL.QTY = "" AND BRAND.PRICING.METHOD # "K") OR (QL.PROD.CODE[1,2] = 'PG' AND QL.QTY = "" AND BRAND.PRICING.METHOD = "K") THEN
+                                 PLINE<START.LINE,2> = QL.TP1.LESS.%"R2#6":"%"
+                                 TLINE<START.LINE,2> = PLINE<START.LINE,2>
+                              END ELSE
+                                 IF QL.OUT.GM = "Y" AND QL.LINE.AUTH.ID = "" THEN
+                                    HIGHLIGHT.VAR = CHANGE(PLINE<START.LINE,1>,TCREV,"")
+                                    IF HIGHLIGHT.VAR # PLINE<START.LINE,1> THEN
+                                       PLINE<START.LINE,1> = TCREV:HIGHLIGHT.VAR
+                                    END ELSE
+                                       PLINE<START.LINE,1> = TCREV:PLINE<START.LINE,1>[2,99]
+                                    END
+
+                                    PLINE<START.LINE,2> = "  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.PRICE.UOM"R#3"
+
+                                    HIGHLIGHT.VAR = CHANGE(TLINE<START.LINE,1>,TCREV,"")
+                                    IF HIGHLIGHT.VAR # TLINE<START.LINE,1> THEN
+                                       TLINE<START.LINE,1> = TCREV:HIGHLIGHT.VAR
+                                    END ELSE
+                                       TLINE<START.LINE,1> = TCREV:TLINE<START.LINE,1>[2,99]
+                                    END
+
+                                    TLINE<START.LINE,2> = "  ":QL.QTY"R2#9":" ":QL.QTY.UOM"R#3":"  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.PRICE.UOM"R#3"
+                                 END ELSE
+                                    HIGHLIGHT.VAR = CHANGE(PLINE<START.LINE,1>,TCREV,"")
+                                    IF HIGHLIGHT.VAR # PLINE<START.LINE,1> THEN
+                                       PLINE<START.LINE,1> = " ":HIGHLIGHT.VAR
+                                    END
+
+                                    PLINE<START.LINE,2> = "  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.PRICE.UOM"R#3"
+                                    HIGHLIGHT.VAR = CHANGE(TLINE<START.LINE,1>,TCREV,"")
+                                    IF HIGHLIGHT.VAR # TLINE<START.LINE,1> THEN
+                                       TLINE<START.LINE,1> = " ":HIGHLIGHT.VAR
+                                    END
+
+                                    TLINE<START.LINE,2> = "  ":QL.QTY"R2#9":" ":QL.QTY.UOM"R#3":"  ":QL.PREV.PRICE"R2#9":TE.IND:NEW.PRICE"R#9":" ":QL.PRICE.UOM"R#3"
+                                 END
+                              END
+
+                           NEXT START.LINE
+
+                           RQTE.LINE.KEY = SV.RQTE.LINE.KEY
+                           START.LINE = SV.START.LINE
+                           MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV, RQTE.LINE.KEY ELSE
+                              MAT QTE.LINE.REC = ''
+                           END
+                           MAT RQTE.LINE.REC = MAT QTE.LINE.REC
+
+                           READ AFTER.LINE.REC FROM QUOTE.LINE.FV,RQTE.LINE.KEY ELSE
+                              AFTER.LINE.REC = ''
+                           END
+
+                           IF (QL.PROD.CODE[1,1] = 'S' AND QL.QTY = "" AND BRAND.PRICING.METHOD # "K") OR (QL.PROD.CODE[1,2] = 'PG' AND BRAND.PRICING.METHOD = "K") OR QL.PROD.CODE = 'H' THEN
+                              NEW.PRICE = ''
+                           END ELSE
+                              IF QL.PRICE # QL.PREV.PRICE THEN
+                                 NEW.PRICE = QL.PRICE"R2#9"
+                              END ELSE
+                                 NEW.PRICE = ''
+                              END
+                           END
+
+                           IF QL.TIMBER.LINES GE 1 THEN
+                              TE.FLAG = 1
+                              TE.IND = '* '
+                           END ELSE
+                              TE.IND = '  '
+                           END
+
+                        END
+
+                        START.LINE = (INT((START.LINE / 11 ) + 0.99) * 11) - 10
+                        GOSUB DISPLAY.QUOTES
+                     END
+                     IF LINE.CONTROL # '/' THEN
+                        CONTROL = 1
+
+                        GOSUB START.TRANS
+                        DELETE QUOTE.HEADER.FV, RQTE.HDR.KEY
+                        READ PMC.R FROM POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE ELSE
+                           PMC.R = ""
+                        END
+                        WRITE PMC.R ON POS.MARGIN.CONFIRMED.FV,QTE.HDR.KEY:"*":QH.QTE.DATE
+                        DELETE POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE
+
+                        FOR XX = 1 TO QH.NO.OF.LINES
+                           DELETE QUOTE.LINE.FV,XX"R%3":'|':RQTE.HDR.KEY
+                        NEXT XX
+                        GOSUB END.TRANS
+                     END
+               END CASE
+            CASE RESP = "Ignore" AND TP1.PRICE.CHECK
+*
+* The user has chosen to not reprice so restore all the records. None of
+* them should have changed (changes are in 'R' records) but let's not take
+* any chances
+*
+               GOSUB START.TRANS
+*
+               READU QTE.HDR.CHKREC FROM QUOTE.HEADER.FV, QTE.HDR.KEY THEN
+                  IF QTE.HDR.CHKREC # ORIG.QTE.HDR.REC THEN
+*
+* Restore quote header
+*
+                     WRITE ORIG.QTE.HDR.REC ON QUOTE.HEADER.FV, QTE.HDR.KEY
+                  END ELSE
+                     RELEASE QUOTE.HEADER.FV, QTE.HDR.KEY
+                  END
+               END ELSE
+                  RELEASE QUOTE.HEADER.FV, QTE.HDR.KEY
+               END
+*
+               FOR XX = 1 TO QH.NO.OF.LINES
+                  QTE.LINE.KEY = XX"R%3":"|":QTE.HDR.KEY
+                  READU QTE.LINE.CHKREC FROM QUOTE.LINE.FV,QTE.LINE.KEY THEN
+                     IF QTE.LINE.CHKREC # QTE.LINE.ARRAY(XX) THEN
+*
+* Restore quote lines
+*
+                        WRITE QTE.LINE.ARRAY(XX) ON QUOTE.LINE.FV,QTE.LINE.KEY
+                     END ELSE
+                        RELEASE QUOTE.LINE.FV,QTE.LINE.KEY
+                     END
+                  END ELSE
+                     RELEASE QUOTE.LINE.FV,QTE.LINE.KEY
+                  END
+               NEXT XX
+*
+               GOSUB DELETE.TEMP.QUOTES
+*
+               GOSUB END.TRANS
+
+               CONTROL = 1
+            CASE RESP = "Ignore"
+*
+* This is bug ridden and half updates the quote line
+* record corrupting the GM%/PR% etc
+*
+               INPUT.YES = FALSE
+               SURE = 0
+               GOSUB ARE.YOU.SURE
+               IF VALUE.FOUND AND SURE THEN
+                  GOSUB DISPLAY.IGNORE.REPRICE
+               END
+               IF SURE THEN
+                  GOSUB START.TRANS
+                  MATREAD QTE.HDR.REC FROM QUOTE.HEADER.FV, QTE.HDR.KEY THEN
+                     QUOTE.SA.CB.INTERNAL = 0
+                     QUOTE.SA.CB.EXTERNAL = 0
+                     QH.PRICE.EXPIRY.DATE = DATE() + PERIOD
+                     QH.REPRICED.DATE = DATE()
+                     FOR XX = 1 TO QH.NO.OF.LINES
+                        RQTE.LINE.KEY = XX"R%3":"|":RQTE.HDR.KEY
+*Delete the timber extras lines AFLET 3863
+                        MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV,RQTE.LINE.KEY THEN
+                           LINE.KEY = CHANGE(RQTE.LINE.KEY,'R','Q')
+                           READ LINE.REC FROM QUOTE.LINE.FV,LINE.KEY THEN
+                              IF INPUT.YES THEN
+                                 QL.NEWPRICE = QL.PRICE
+                                 IF QL.PREV.PRICE # QL.NEWPRICE AND QL.NEWPRICE # '' THEN
+                                    WRITEV QL.NEWPRICE TO QUOTE.LINE.FV,LINE.KEY,103
+                                 END
+                              END
+                              IF QL.PROD.CODE MATCHES VALID.PRODUCT.MASK AND QL.QTY # "" AND QL.COST.PRICE # LINE.REC<30> AND QL.COST.PRICE = QL.PROD.COST THEN
+                                 LINE.REC<30> = QL.COST.PRICE
+                                 LINE.REC<31> = QL.COST.PR.UOM
+                                 LINE.REC<32> = QL.TP1.PRICE
+                                 LINE.REC<33> = QL.TP1.PR.UOM
+                                 LINE.REC<36> = QL.PROD.COST
+                                 LINE.REC<39> = QL.PROD.COST.UOM
+                                 LINE.REC<40> = QL.LAST.RECOST.DATE
+*   RE CALCULATE PROFIT MARGIN BASED ON NEW COST AND OLD PRICE
+                                 MATPARSE QTE.LINE.REC FROM LINE.REC
+                                 CHANGED = 'PRICE'
+                                 MATREAD PF.PRODUCT.MASTER.REC FROM PF.PRODUCT.MASTER.FV,QL.PROD.CODE THEN
+                                    MAIN.UOM = PF.MST.MAIN.UOM
+                                    ALT.UOM.C = ''
+                                    ALT.UOM.F = ''
+                                    ALT.CNT = DCOUNT(PF.MST.ALT.UOM,VM)
+                                    FOR ALT.LOOP = 1 TO ALT.CNT
+                                       ALT.UOM.C<1,ALT.LOOP> = PF.MST.ALT.UOM<1,ALT.LOOP>
+                                       ALT.UOM.F<1,ALT.LOOP> = PF.MST.ALT.UOM.FACT<1,ALT.LOOP> / 10000
+                                    NEXT ALT.LOOP
+                                    CALL SQ.PRICE.FORMULAE(QL.PRICE.METHOD,CHANGED,QL.COST.PRICE,QL.COST.PR.UOM,QL.TP1.PRICE,QL.TP1.PR.UOM,QL.MARKUP,QL.TP1.LESS.%,QL.QTY,QL.QTY.UOM,QL.PRICE,QL.PRICE.UOM,QL.GM.%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,QL.EXT.PRICE,ERROR,XX,QL.COSTSALE,QL.PROFIT,QL.ORD.DISC.%,"","","","","")
+                                 END
+
+                                 QL.PRFTMRG = QL.GM.%
+                                 MAT ORDER.LINE.REC = ""
+                                 MAT ORDER.HEADER.REC = ""
+                                 CUST.CODE = QH.CUST.CODE
+                                 OH.CONT.MAJOR.NO = QH.CONT.MAJOR.NO
+                                 OL.PROD.CODE = QL.PROD.CODE
+                                 OL.ORD.QTY.UOM = QL.QTY.UOM
+                                 OL.ORD.QTY = QL.QTY
+                                 OL.ORD.GOOD.AMT = QL.EXT.PRICE
+                                 OL.COSTSALE = QL.COSTSALE
+                                 OL.GD.FT.RT = QL.GD.FT.RT
+                                 OL.SD.CAT.CODE = QL.PACK.NO
+                                 CALL ED.CHECK.AND.CALCULATE.CLAIMBACK("ORDER",MAT ORDER.HEADER.REC,MAT ORDER.LINE.REC,RQH.SALE.TYPE,"","",CB.FOUND,EXT.CB.VALUE,"","",INT.CB.VALUE,TRM.BRN.CODE,"",CL.BACK.KEY,"","","")
+                                 IF CB.FOUND THEN
+
+* Use any 'Internal' support
+                                    QUOTE.SA.CB.INTERNAL += INT.CB.VALUE
+                                    QL.SA.CB.INTERNAL.VALUE = INT.CB.VALUE
+
+* Depending on brand, use 'External' support
+                                    IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],12,"","","","","") THEN
+                                       QUOTE.SA.CB.EXTERNAL += EXT.CB.VALUE
+                                    END
+
+                                    QL.SA.CB.VALUE = EXT.CB.VALUE
+                                    QL.SA.CB.VALUE<1,2> = CL.BACK.KEY
+                                    QL.SA.CB.VALUE<1,3> = CLAIMBACK.DETAILS<1>
+                                    QL.SA.CB.VALUE<1,4> = CLAIMBACK.DETAILS<2>
+                                    QL.SA.CB.VALUE<1,5> = CLAIMBACK.DETAILS<3>
+                                    QL.SA.CB.VALUE<1,6> = CLAIMBACK.DETAILS<4>
+                                    QL.SA.CB.VALUE<1,7> = CLAIMBACK.DETAILS<5>
+                                 END
+                                 REBATE.FOUND = 'N'
+                                 REBATE.VALUE = 0
+* Checks for valid product code and valid
+* ordered quantity
+                                 IF QL.PROD.CODE MATCHES VALID.PRODUCT.MASK AND QL.QTY > 0 THEN
+* Only the products can be passed for
+* rebate calculation, Header lines,
+* SR lines and Total line can't be
+* passed
+                                    CALL BS.CHECK.AND.CALCULATE.REBATE('QUOTE',QH.SALE.TYPE,'','','',REBATE.FOUND,REBATE.VALUE,'','',MAT QTE.HDR.REC,MAT QTE.LINE.REC,'','','','','','')
+* Rebate value is updated to the quote
+* line in the two decimal format
+                                    QL.CUSTOMER.RATING = REBATE.VALUE "R2"
+                                 END
+
+                                 MATWRITE QTE.LINE.REC TO QUOTE.LINE.FV,LINE.KEY
+                              END
+                           END
+                           FOR ZZ = 1 TO QL.TIMBER.LINES
+                              DELETE TIMBER.LINE.FV,RQTE.LINE.KEY:'*':ZZ
+                           NEXT ZZ
+                        END
+
+                        DELETE QUOTE.LINE.FV,RQTE.LINE.KEY
+                     NEXT XX
+                     DELETE QUOTE.HEADER.FV,RQTE.HDR.KEY
+                     DELETE POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE
+                  END
+                  GOSUB END.TRANS
+
+                  CONTROL = 1
+               END
+
+            CASE RESP = "Toggle"
+               IF PRINT.DESCS = 0 THEN
+                  PRINT.DESCS = 1
+               END ELSE
+                  PRINT.DESCS = 0
+               END
+               GOSUB DISPLAY.QUOTES
+
+            CASE RESP<1,1> = "Goto"
+               IF FIRST.PAGE # LAST.PAGE THEN
+                  START.LINE = RESP<1,2>*11 - 10
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP = "Accept"
+               SURE = 0
+               GOSUB ARE.YOU.SURE
+               IF SURE THEN
+                  GOSUB ACCEPT.REPRICE
+               END
+         END CASE
+      REPEAT
+      RETURN
+
+*********************************************************************
+*****************
+CHECK.FOR.DUPLICATES:
+*****************
+
+      PROD.CODE = QTE.HDR.REC(56)<1,START.LINE>
+      TOT.PRODS = DCOUNT(QTE.HDR.REC(56)<1>,@VM)
+      INFORM.USER = 0
+      FOR EACH.PROD = 1 TO TOT.PRODS
+* same prod code ???
+         IF QTE.HDR.REC(56)<1,EACH.PROD> = PROD.CODE THEN
+* not the same line, is it??
+            IF EACH.PROD # START.LINE THEN
+               REPRICE.REF = CHANGE(QUOTE.NUMBER,'Q','R')
+               DUPLICATE.PROD.KEY = EACH.PROD'R%3':"|":REPRICE.REF
+               READ SAME.PROD FROM QUOTE.LINE.FV, DUPLICATE.PROD.KEY THEN
+* is it same (external) priced line ?
+                  IF SAME.PROD<6> = BEFORE.LINE.REC<6> THEN
+* is it same Quantity?
+                     IF SAME.PROD<2> = BEFORE.LINE.REC<2> THEN
+* is it a dump coded line ??
+                        IF SAME.PROD<22> # "Y" THEN
+* do they have the same quoted price ?
+                           IF INFORM.USER = 0 THEN
+                              OK = 0
+                              LOOP UNTIL OK
+                                 CRT CURSOR.ON:
+                                 CRT.VAR = @(0,22):"Change duplicate lines also? (Y/N) " ; CRT CRT.VAR:
+                                 INPUT RESPONSE
+                                 CRT CURSOR.OFF:
+                                 BEGIN CASE
+                                    CASE RESPONSE = "Y"
+                                       INFORM.USER = 1
+                                       OK = 1
+                                       CHANGE.DUPLICATES = 1
+                                    CASE RESPONSE = "N"
+                                       INFORM.USER = 1
+                                       EACH.PROD = TOT.PRODS
+                                       OK = 1
+                                    CASE 1
+                                       CALL ERR("Enter Y or N","")
+                                 END CASE
+                              REPEAT
+                           END
+                        END
+                     END
+                  END
+               END
+            END
+         END
+      NEXT EACH.PROD
+
+      RETURN
+
+*****************************************************************************
+******************
+CHANGE.DUPLICATES:
+******************
+      PROD.CODE = QTE.HDR.REC(56)<1,START.LINE>
+      TOT.PRODS = DCOUNT(QTE.HDR.REC(56)<1>,@VM)
+      FOR EACH.PROD = 1 TO TOT.PRODS
+* same prod code ???
+         IF QTE.HDR.REC(56)<1,EACH.PROD> = PROD.CODE THEN
+* not the same line, is it??
+            IF EACH.PROD # START.LINE THEN
+               REPRICE.REF = CHANGE(QUOTE.NUMBER,'Q','R')
+               DUPLICATE.PROD.KEY = EACH.PROD'R%3':"|":REPRICE.REF
+               READ SAME.PROD FROM QUOTE.LINE.FV, DUPLICATE.PROD.KEY THEN
+* is it same (external) priced line ?
+                  IF SAME.PROD<6> = BEFORE.LINE.REC<6> THEN
+* is it same Quantity ?
+                     IF SAME.PROD<2> = BEFORE.LINE.REC<2> THEN
+* is it a dump coded line ??
+                        IF SAME.PROD<22> # "Y" THEN
+
+                           MATWRITE QTE.LINE.REC ON QUOTE.LINE.FV, DUPLICATE.PROD.KEY
+                           BEFORE.LINE.REC<6> = SAME.PROD<6>
+                           AFTER.LINE.REC<6> = QTE.LINE.REC(6)
+                           BEFORE.LINE.REC<27> = SAME.PROD<27>
+                           AFTER.LINE.REC<27> =QTE.LINE.REC(27)
+                           GOSUB GET.TOTALS
+
+                           IF (SAME.PROD<1>[1,1] = 'S' AND SAME.PROD<2> = "" AND BRAND.PRICING.METHOD # "K") OR (SAME.PROD<1>[1,2] = 'PG' AND SAME.PROD<2> = "" AND BRAND.PRICING.METHOD = "K") THEN
+                              PLINE<EACH.PROD,2> = SAME.PROD<35>"R2#6":"%"
+                              TLINE<EACH.PROD,2> = PLINE<EACH.PROD,2>
+                           END ELSE
+                              IF SAME.PROD<13> = "Y" AND RQL.LINE.AUTH.ID = "" THEN
+                                 HIGHLIGHT.VAR = CHANGE(PLINE<EACH.PROD,1>,TCREV,"")
+                                 IF HIGHLIGHT.VAR # PLINE<EACH.PROD,1> THEN
+                                    PLINE<EACH.PROD,1> = TCREV:HIGHLIGHT.VAR
+                                 END ELSE
+                                    PLINE<EACH.PROD,1> = TCREV:PLINE<EACH.PROD,1>[2,99]
+                                 END
+
+                                 PLINE<EACH.PROD,2> = "  ":SAME.PROD<56>"R2#9":TE.IND:NEW.PRICE"R#9":" ":SAME.PROD<12>"R#3"
+
+                                 HIGHLIGHT.VAR = CHANGE(TLINE<EACH.PROD,1>,TCREV,"")
+                                 IF HIGHLIGHT.VAR # TLINE<EACH.PROD,1> THEN
+                                    TLINE<EACH.PROD,1> = TCREV:HIGHLIGHT.VAR
+                                 END ELSE
+                                    TLINE<EACH.PROD,1> = TCREV:TLINE<EACH.PROD,1>[2,99]
+                                 END
+
+                                 TLINE<EACH.PROD,2> = "  ":SAME.PROD<2>"R2#9":" ":SAME.PROD<11>"R#3":"  ":SAME.PROD<56>"R2#9":TE.IND:NEW.PRICE"R#9":" ":SAME.PROD<12>"R#3"
+                              END ELSE
+                                 HIGHLIGHT.VAR = CHANGE(PLINE<EACH.PROD,1>,TCREV,"")
+                                 IF HIGHLIGHT.VAR # PLINE<EACH.PROD,1> THEN
+                                    PLINE<EACH.PROD,1> = " ":HIGHLIGHT.VAR
+                                 END
+
+                                 PLINE<EACH.PROD,2> = "  ":SAME.PROD<56>"R2#9":TE.IND:NEW.PRICE"R#9":" ":SAME.PROD<12>"R#3"
+
+                                 HIGHLIGHT.VAR = CHANGE(TLINE<EACH.PROD,1>,TCREV,"")
+                                 IF HIGHLIGHT.VAR # TLINE<EACH.PROD,1> THEN
+                                    TLINE<EACH.PROD,1> = " ":HIGHLIGHT.VAR
+                                 END
+
+                                 TLINE<EACH.PROD,2> = "  ":SAME.PROD<2>"R2#9":" ":SAME.PROD<11>"R#3":"  ":SAME.PROD<56>"R2#9":TE.IND:NEW.PRICE"R#9":" ":SAME.PROD<12>"R#3"
+                              END
+                           END
+                        END
+                     END
+                  END
+               END
+            END
+         END
+      NEXT EACH.PROD
+
+      RETURN
+**********************************************************************************************
+***********************
+CHECK.PARAMETER.RECORD:
+***********************
+* To find the branch or region or brand in CHECK.QUOTE.PRICE record
+* in SY.PARAMS
+      VALUE.FOUND = FALSE
+      IF QH.PRICE.EXPIRY.DATE # "" AND QH.PRICE.EXPIRY.DATE < DATE() AND MODE = 'A' THEN
+         READ QUOTE.PRICE.CHECK FROM SY.PARAMS.FV,"CHECK.QUOTE.PRICE" THEN
+            LOCATE TRM.BRN.CODE IN QUOTE.PRICE.CHECK<3> SETTING POS THEN
+               VALUE.FOUND = TRUE
+            END
+            IF NOT(VALUE.FOUND) THEN
+               LOCATE BRN.REG.CODE IN QUOTE.PRICE.CHECK<2> SETTING POS THEN
+                  VALUE.FOUND = TRUE
+               END
+            END
+            IF NOT(VALUE.FOUND) THEN
+               IF QUOTE.PRICE.CHECK<1,1> # "ALL" THEN
+                  LOCATE BRN.BRAND[2,1] IN QUOTE.PRICE.CHECK<1> SETTING POS THEN
+                     VALUE.FOUND = TRUE
+                  END
+               END ELSE
+                  VALUE.FOUND = TRUE
+               END
+            END
+         END
+      END
+      RETURN
+*********************************************************************
+***********************
+DISPLAY.IGNORE.REPRICE:
+***********************
+* Ignore the reprice in automatic mode
+      FOR LINE.NO = 10 TO 14
+         CALL TPCRT(8,LINE.NO,SPACE(60),'Y','','','','','')
+      NEXT LINE.NO
+      IGNORE.REPRICE.MSG = "Ignore reprice until further price changes?(Y/N) : "
+      TEXT.CENTER = (80 - LEN(IGNORE.REPRICE.MSG))/2
+      CALL BS.OE.DSPLY.BOX(9,10,60,5,'','','')
+      CALL TPCRT(TEXT.CENTER,12,IGNORE.REPRICE.MSG,'Y','','1','','','')
+      INPUT.IGNORE = FALSE
+      LOOP UNTIL INPUT.IGNORE DO
+         CTL = ''
+         HELP = "Enter Y OR N"
+         CALL INP(65,12,CHECK.INPUT,1,'','','1A',1,0,0,CTL,HELP,0)
+         BEGIN CASE
+            CASE CHECK.INPUT MATCHES "N":VM:"n"
+               INPUT.IGNORE = TRUE
+            CASE CHECK.INPUT MATCHES "Y":VM:"y"
+               INPUT.IGNORE = TRUE
+               INPUT.YES = TRUE
+            CASE 1
+* Default
+         END CASE
+      REPEAT
+      RETURN
+*********************************************************************
+*************
+ARE.YOU.SURE:
+*************
+      IF RESP = "Ignore" THEN
+         CRT.VAR = @(0,22):"Are you sure that you want to ignore the temporary reprice? (Y/N):" ; CRT CRT.VAR
+         Q.X.POS = 67
+      END ELSE
+         CRT.VAR = @(0,22):"Are you sure you want to copy the repriced details onto the real quote? (Y/N):" ; CRT CRT.VAR
+         Q.X.POS = 79
+      END
+      SURE.A = ""
+      CHECK.INPUT.COMPLETE = 0
+      DEL.LINE.HELP = ""
+      LOOP UNTIL CHECK.INPUT.COMPLETE DO
+         CHECK.CTL = ''
+         CALL INP(Q.X.POS,22,SURE.A,1,'','','1A',1,0,0,CHECK.CTL,DEL.LINE.HELP,0)
+         BEGIN CASE
+            CASE CHECK.CTL NE ""
+               CALL ERR("OPTIONS: 'Y' OR 'N' ...... <RTN>","")
+            CASE SURE.A = "N"
+               SURE = 0
+               CHECK.INPUT.COMPLETE = 1
+            CASE SURE.A = "Y"
+               SURE = 1
+               CHECK.INPUT.COMPLETE = 1
+            CASE 1
+               CALL ERR("OPTIONS: 'Y' OR 'N' ...... <RTN>","")
+         END CASE
+
+      REPEAT
+      CRT.VAR = @(0,22):EOL ; CRT CRT.VAR
+      RETURN
+*************
+***********
+GET.TOTALS:
+***********
+
+      RQH.TOTAL.VALUE = (RQH.TOTAL.VALUE - BEFORE.LINE.REC<6> + AFTER.LINE.REC<6>) 'R2'
+      RQH.PROFIT.VALUE = (RQH.PROFIT.VALUE - BEFORE.LINE.REC<27> + AFTER.LINE.REC<27>) 'R2'
+      IF RQH.TOTAL.VALUE # 0 THEN
+         RQH.PR.MRG = ((RQH.PROFIT.VALUE * 100) / RQH.TOTAL.VALUE) 'R2'
+      END ELSE
+         RQH.PR.MRG = 0 'R2'
+      END
+      RQH.COST.VALUE = (RQH.COST.VALUE - BEFORE.LINE.REC<26> + AFTER.LINE.REC<26>)'R2'
+      IF QL.MNPROFIT = 2 THEN
+         RQH.COMPANY.COST.VALUE = RQH.COMPANY.COST.VALUE - BEFORE.LINE.REC<26> + AFTER.LINE.REC<26>
+      END ELSE
+         RQH.COMPANY.COST.VALUE = RQH.COMPANY.COST.VALUE - BEFORE.LINE.REC<68> + AFTER.LINE.REC<68>
+      END
+      RQH.COMPANY.PROFIT.VALUE = RQH.TOTAL.VALUE - RQH.COMPANY.COST.VALUE
+      IF RQH.TOTAL.VALUE # 0 THEN
+         RQH.COMPANY.PR.MRG = ((RQH.COMPANY.PROFIT.VALUE * 100) / RQH.TOTAL.VALUE) 'R2'
+      END ELSE
+         RQH.COMPANY.PR.MRG = 0 'R2'
+      END
+
+      RETURN
+
+***************
+DISPLAY.QUOTES:
+***************
+      CURR.LINE = START.LINE
+
+      IF NO.PACKS AND RESP MATCHES 'Next':@VM:'Prev':@VM:'Goto' THEN
+* THIS.PAGE would have already been set.
+      END ELSE
+         THIS.PAGE = INT((START.LINE+10)/11)
+      END
+
+      CRT.VAR = @(20,4):'*** TEMPORARY QUOTE ':TEMP.DATE:' ***':@(60):DIMNL:'Page: ':NORM:THIS.PAGE:DIMNL:' Of: ':NORM:LAST.PAGE ; CRT CRT.VAR:
+
+      IF PRINT.DESCS THEN
+         CRT.VAR = @(5,6):DIMUL:"Product Code and Description                 ":NORM ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(38,6):NORM:DIMUL:"      Qty UOM":NORM ; CRT CRT.VAR:
+      END
+      FOR DISP.LINE = YMIN TO YMAX
+         DLINE = ""
+         IF CURR.LINE LE HIGHER.RNG THEN
+            IF PRINT.DESCS THEN
+               DLINE = PLINE<CURR.LINE,1>:PLINE<CURR.LINE,2>
+            END ELSE
+               DLINE = TLINE<CURR.LINE,1>:TLINE<CURR.LINE,2>
+            END
+         END ELSE
+            DLINE = STR(' ',80)
+         END
+
+         CRT.VAR = @(79,DISP.LINE):NORM ; CRT CRT.VAR:
+         HIGHLIGHT.CRT.VAR = CHANGE(DLINE,TCREV,"")
+         IF HIGHLIGHT.CRT.VAR # DLINE THEN
+            HIGHLIGHT.CRT.VAR = @(0,DISP.LINE):TCREV:HIGHLIGHT.CRT.VAR'L#78'
+         END ELSE
+            HIGHLIGHT.CRT.VAR = @(0,DISP.LINE):HIGHLIGHT.CRT.VAR'L#79'
+         END
+         CRT HIGHLIGHT.CRT.VAR:
+
+         IF ATT.PACK.DESC<CURR.LINE> NE NULL THEN
+            DISP.LINE += 1
+            CRT.VAR = @(0,DISP.LINE):NORMAL:@(-4) ; CRT CRT.VAR:
+            IF PRINT.DESCS THEN
+               CRT.VAR = @(5,DISP.LINE):NORMAL:ATT.PACK.DESC.LONG<CURR.LINE> 'L#75' ; CRT CRT.VAR
+            END ELSE
+               CRT.VAR = @(5,DISP.LINE):NORMAL:ATT.PACK.DESC<CURR.LINE> 'L#75' ; CRT CRT.VAR
+            END
+         END
+
+         CURR.LINE = CURR.LINE + 1
+      NEXT DISP.LINE
+      BEGIN CASE
+         CASE COST.LEVEL = 3 AND NOT(HIDE.COST)
+            IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],13,"","","","","") THEN
+               CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):CPS.ORIG.PR.$"R2#13":@(56):CPS.ORIG.PR.%"R2#13" ; CRT CRT.VAR:
+               CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):CPS.REP.PR.$"R2#13":@(56):CPS.REP.PR.%"R2#13" ; CRT CRT.VAR:
+            END ELSE
+               CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):ORIG.PROF.VAL"R2#13":@(56):ORIG.MRG"R2#13" ; CRT CRT.VAR:
+               CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):RQH.PROFIT.VALUE"R2#13":@(56):RQH.PR.MRG"R2#13" ; CRT CRT.VAR:
+            END
+         CASE COST.LEVEL = 2 AND NOT(HIDE.COST)
+* If cost level=2 and local profit < company profit use local profit
+            IF FUNC.BRAND.CHECK(BRN.BRAND[2,1],14,"","","","","") THEN
+               CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):CPS.ORIG.PR.$"R2#13":@(56):CPS.ORIG.PR.%"R2#13" ; CRT CRT.VAR:
+               CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):CPS.REP.PR.$"R2#13":@(56):CPS.REP.PR.%"R2#13" ; CRT CRT.VAR:
+            END ELSE
+               IF RQH.PROFIT.VALUE LT RQH.COMPANY.PROFIT.VALUE THEN
+                  CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):ORIG.PROF.VAL"R2#13":@(56):ORIG.MRG"R2#13" ; CRT CRT.VAR:
+                  CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):RQH.PROFIT.VALUE"R2#13":@(56):RQH.PR.MRG"R2#13" ; CRT CRT.VAR:
+               END ELSE
+                  CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):ORIG.PROF.VAL"R2#13":@(56):ORIG.MRG"R2#13" ; CRT CRT.VAR:
+                  CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):RQH.COMPANY.PROFIT.VALUE"R2#13":@(56):RQH.COMPANY.PR.MRG"R2#13" ; CRT CRT.VAR:
+               END
+            END
+         CASE 1
+            CRT.VAR = @(9,20):ORIG.TOT.VAL"R2#13":@(35):" ":@(56):" " ; CRT CRT.VAR:
+            CRT.VAR = @(9,21):RQH.TOTAL.VALUE"R2#13":@(35):" ":@(56):" " ; CRT CRT.VAR:
+      END CASE
+      IF TE.FLAG = 1 THEN
+         CRT.VAR = @(20,18):'* - PRICING INCLUDES TIMBER EXTRAS' ; CRT CRT.VAR
+      END
+
+      RETURN
+
+*************************************************************************
+PREPARE.PACK.SCREEN.COORDINATES:
+*************************************************************************
+      NO.PACKS = DCOUNT(QH.PACK.XREF,@VM)
+      ATT.ARRAY = NULL
+      ATT.PACK.DESC = NULL
+      ATT.PACK.DESC.LONG = NULL
+      DISPLAY.LINE = 0
+      LINES.PER.PAGE = 11
+      LINES.PRINTED.PER.PAGE = 0
+      SAVE.PPAGE.NO = 0
+      PPAGE.NO = 1
+      IF QH.PACK.XREF THEN
+         FOR LINENO = 1 TO QH.NO.OF.LINES
+            DISPLAY.LINE += 1
+            READV PACK.NO FROM QUOTE.LINE.FV, LINENO'R%3':'|':QUOTE.NUMBER, 43 ELSE PACK.NO = NULL
+            PACK.NO = FIELD(PACK.NO,'*',3)
+            IF LINES.PRINTED.PER.PAGE GE LINES.PER.PAGE THEN
+               PPAGE.NO = INT(DISPLAY.LINE/LINES.PER.PAGE) + 1
+               IF SAVE.PPAGE.NO # PPAGE.NO THEN
+                  SAVE.PPAGE.NO = PPAGE.NO
+                  LINES.PRINTED.PER.PAGE = 0
+               END
+            END
+            LINES.PRINTED.PER.PAGE += 1
+            ATT.ARRAY<PPAGE.NO,LINES.PRINTED.PER.PAGE> = LINENO
+            IF PACK.NO THEN
+               PACK.LINE.FOUND = @FALSE
+               FOR PACK.POSITION = 1 TO NO.PACKS
+                  IF PACK.NO = QH.PACK.XREF<1,PACK.POSITION> THEN
+                     NO.LINES = DCOUNT(QH.PACK.LINES<1,PACK.POSITION>,@SVM)
+                     IF LINENO'R%3' = QH.PACK.LINES<1,PACK.POSITION,NO.LINES> THEN
+                        ATT.PACK.DESC<LINENO> = QH.PACK.XREF<1,PACK.POSITION>:' ':QH.PACK.DESC<1,PACK.POSITION>'L#24':SPACE(6):'1.00  EA ':QH.PACK.VALUE<1,PACK.POSITION>'R#10':SPACE(13):'EA'
+                        ATT.PACK.DESC.LONG<LINENO> = QH.PACK.XREF<1,PACK.POSITION>:' ':QH.PACK.DESC<1,PACK.POSITION>'L#38':' ':QH.PACK.VALUE<1,PACK.POSITION>'R#10':SPACE(13):'EA'
+                        PACK.LINE.FOUND = @TRUE
+                        LINES.PRINTED.PER.PAGE += 1
+                        DISPLAY.LINE += 1
+                     END
+                  END
+               UNTIL PACK.LINE.FOUND DO
+               NEXT PACK.POSITION
+            END
+         NEXT LINENO
+      END
+      RETURN
+**********************************************************************
+*********************
+MINIMUM.MARGIN.CHECK:
+*********************
+
+* check lines against minimum margins set up for the product.
+* if it is then call routine to check line
+      LINE.NEEDS.MARGIN.AUTH = TRUE
+
+      CALL BS.QUOTE.MARGIN.CHECK.LINE(RQTE.LINE.KEY,MAT RQTE.HDR.REC,MAT RQTE.LINE.REC,LINE.NEEDS.MARGIN.AUTH,'Y','SQ.COPY.QUOTE',BRAND.PRICING.METHOD,'','',"","","","","","","","")
+
+      IF LINE.NEEDS.MARGIN.AUTH THEN
+
+         RQH.STATUS = 'U'
+         RQH.STATUS.DTE = DATE()
+         RQH.STATUS.USERID = USERID
+         RQL.LINE.AUTH.ID = ''
+         RQL.OUT.GM = "Y"
+
+         READV STATUS.DESC FROM QUOTE.STATUS.FV,RQH.STATUS,1 ELSE
+            STATUS.DESC = ''
+         END
+         CRT.VAR = @(13,2):QH.SALE.TYPE:@(39):STATUS.DESC'L#7' ; CRT CRT.VAR:
+      END ELSE
+         RQL.OUT.GM = ""
+         RQL.LINE.AUTH.ID = ''
+      END
+
+      RETURN
+
+**********************************************************************
+*************
+STRIP.OUT.TE:
+*************
+      MAT PASS.TIMBER.LINES = ''
+      FOR LOAD = 1 TO RQL.TIMBER.LINES
+         READ PASS.TIMBER.LINES(LOAD) FROM TIMBER.LINE.FV,RQTE.LINE.KEY:'*':LOAD ELSE
+            READ PASS.TIMBER.LINES(LOAD) FROM TIMBER.LINE.FV,QTE.LINE.KEY:'*':LOAD ELSE PASS.TIMBER.LINES(LOAD) = ''
+         END
+         RQL.PREV.PRICE = RQL.PREV.PRICE - PASS.TIMBER.LINES(LOAD)<5,1>
+         RQL.PRICE = RQL.PRICE - PASS.TIMBER.LINES(LOAD)<5,1>
+         RQL.TP1.PRICE = RQL.TP1.PRICE - PASS.TIMBER.LINES(LOAD)<5,1>
+         RQL.EXT.PRICE = RQL.EXT.PRICE - PASS.TIMBER.LINES(LOAD)<8,1>
+         RQL.COSTSALE = RQL.COSTSALE - PASS.TIMBER.LINES(LOAD)<9,1>
+         CALL SQ.FACTOR.TE.UNITS(RQL.COST.PR.UOM,PASS.TIMBER.LINES(LOAD)<6,1>,PASS.TIMBER.LINES(LOAD)<7,1>,ALT.UOM.C,ALT.UOM.F,TEMP.TE.PRICE)
+         RQL.COST.PRICE -= TEMP.TE.PRICE
+         RQL.COMPANY.COSTSALE -= PASS.TIMBER.LINES(LOAD)<9,1>
+         CALL SQ.FACTOR.TE.UNITS(RQL.COMPANY.COST.PR.UOM,PASS.TIMBER.LINES(LOAD)<6,1>,PASS.TIMBER.LINES(LOAD)<7,1>,ALT.UOM.C,ALT.UOM.F,TEMP.TE.PRICE)
+         RQL.COMPANY.COST.PRICE -= TEMP.TE.PRICE
+      NEXT LOAD
+      RQL.GM.% = (((RQL.EXT.PRICE-RQL.COSTSALE)/RQL.EXT.PRICE)*100) "R2"
+      RQL.COMPANY.GM% = (((RQL.EXT.PRICE-RQL.COMPANY.COSTSALE)/RQL.EXT.PRICE)*100) "R2"
+      RQL.PROFIT = RQL.EXT.PRICE - RQL.COSTSALE
+      RQL.PRFTMRG = RQL.GM.%
+      RETURN
+
+**********************************************************************
+************
+ADD.BACK.TE:
+************
+      FOR LOAD = 1 TO RQL.TIMBER.LINES
+         IF NEW.PRICE * '' THEN NEW.PRICE = NEW.PRICE + PASS.TIMBER.LINES(LOAD)<5,1>
+         RQL.PREV.PRICE = RQL.PREV.PRICE + PASS.TIMBER.LINES(LOAD)<5,1>
+         RQL.PRICE = RQL.PRICE + PASS.TIMBER.LINES(LOAD)<5,1>
+         RQL.TP1.PRICE = RQL.TP1.PRICE + PASS.TIMBER.LINES(LOAD)<5,1>
+         RQL.EXT.PRICE = RQL.EXT.PRICE + PASS.TIMBER.LINES(LOAD)<8,1>
+         RQL.COSTSALE = RQL.COSTSALE + PASS.TIMBER.LINES(LOAD)<9,1>
+         CALL SQ.FACTOR.TE.UNITS(RQL.COST.PR.UOM,PASS.TIMBER.LINES(LOAD)<6,1>,PASS.TIMBER.LINES(LOAD)<7,1>,ALT.UOM.C,ALT.UOM.F,TEMP.TE.PRICE)
+         RQL.COST.PRICE += TEMP.TE.PRICE
+         RQL.COMPANY.COSTSALE += PASS.TIMBER.LINES(LOAD)<9,1>
+         CALL SQ.FACTOR.TE.UNITS(RQL.COMPANY.COST.PR.UOM,PASS.TIMBER.LINES(LOAD)<6,1>,PASS.TIMBER.LINES(LOAD)<7,1>,ALT.UOM.C,ALT.UOM.F,TEMP.TE.PRICE)
+         RQL.COMPANY.COST.PRICE += TEMP.TE.PRICE
+      NEXT LOAD
+      RQL.GM.% = (((RQL.EXT.PRICE-RQL.COSTSALE)/RQL.EXT.PRICE)*100) "R2"
+      RQL.COMPANY.GM% = (((RQL.EXT.PRICE-RQL.COMPANY.COSTSALE)/RQL.EXT.PRICE)*100) "R2"
+      RQL.PROFIT = RQL.EXT.PRICE - RQL.COSTSALE
+      RQL.PRFTMRG = RQL.GM.%
+      RETURN
+
+******************************
+CHECK.PRICE.DOESNT.EXCEED.CSA:
+******************************
+      MAT ORDER.HEADER.REC = ""
+      OH.WK.ORD.NO = ''
+      OH.CT.ORD.NO = QH.P.O.NUMBER
+      OH.CONT.ORDER.NO = QH.CONT.ORDER.NO
+      OH.CONT.MAJOR.NO = QH.CONT.MAJOR.NO
+      OH.SITE.CODE = QH.SITE.CODE
+      OH.ORD.DATE = DATE()
+      OH.DATE.CREATED = DATE()
+      OH.TIME.CREATED = TIME()
+      LOCATION.NO = QH.LOCATION.NO
+      CUST.CODE = QH.CUST.CODE
+      POS.CUSTOMER.REC.KEY = QH.CUST.CODE
+      SALE.TYPE = QH.SALE.TYPE
+
+      MAT ORDER.LINE.REC = ""
+      OL.PROD.CODE = RQL.PROD.CODE
+      OL.ORD.QTY = RQL.QTY
+      OL.ORD.QTY.UOM = RQL.QTY.UOM
+      OL.PROD.GP.CODE = PF.MST.PBOOK.SEQ[2,2]
+      OL.PROD.MAJGRP = PF.MST.PBOOK.SEQ[1,1]
+      OL.PRICE.BASIS = PF.MST.PRICE.BASIS
+
+      GPC.AVERAGE.COST.ARRAY = ""
+      GPC.AVERAGE.COST.ARRAY<1> = ""
+      GPC.AVERAGE.COST.ARRAY<2> = FALSE
+      GPC.AVERAGE.COST.ARRAY<3> = TRUE
+      GPC.AVERAGE.COST.ARRAY<4> = FALSE
+      CALL BS.CHECK.PRICING.ACCOUNT(OH.CONT.MAJOR.NO,'','','','','','','')
+      CALL BS.ORDER.ADJUSTMENT.PRICING(MAT ORDER.HEADER.REC,1,0,0,'','','','','','','')
+      GOSUB SET.PRICE.TO.CSA.IF.LOWER
+
+      RETURN
+
+**************************
+SET.PRICE.TO.CSA.IF.LOWER:
+**************************
+* factor and compare
+      IF PRICE.UOM = MAIN.UOM THEN
+         PRICE.FACTOR = "1.0000"
+      END ELSE
+         LOCATE PRICE.UOM IN ALT.UOM.C<1> SETTING POS THEN
+            PRICE.FACTOR = ALT.UOM.F<1,POS>
+         END ELSE
+            PRICE.FACTOR = "1.0000"
+         END
+      END
+
+      IF CSA.PRICE.SQ GT 0 THEN
+         IF CSA.PRICE.UOM.SQ = MAIN.UOM THEN
+            CSA.FACTOR = "1.0000"
+         END ELSE
+            LOCATE CSA.PRICE.UOM.SQ IN ALT.UOM.C<1> SETTING POS THEN
+               CSA.FACTOR = ALT.UOM.F<1,POS>
+            END ELSE
+               CSA.FACTOR = "1.0000"
+            END
+         END
+
+         IF QL.MAN.IND = "Y" THEN
+*                 Do not check if above CSA price
+         END ELSE
+* get price and csa price to same uom before comparing..
+            PRICE.FACTORED = ((PRICE/PRICE.FACTOR) * CSA.FACTOR) 'R2'
+
+            IF PRICE.FACTORED GT CSA.PRICE.SQ'R2' THEN
+* use CSA price instead
+* Do not display the below warnig message if QL.NEW.PRICE and newprice
+* values are same.
+               IF RQL.NEW.PRICE = '' OR QH.PRICE.EXPIRY.DATE >= DATE() THEN
+                  CALL ERR('WARNING - REPRICE CANNOT GO ABOVE CSA PRICE ':CSA.PRICE.SQ:' ':CSA.PRICE.UOM.SQ,'')
+               END
+               PRICE = CSA.PRICE.SQ
+               PRICE.UOM = CSA.PRICE.UOM.SQ
+               IF PRICE.UOM # QL.PRICE.UOM THEN
+                  QL.ERROR = ""
+                  QL.ERROR.MSG = ""
+                  CALL FACTOR.PRICE(QL.PRICE,QL.PRICE.UOM,THE.RESULT,PRICE.UOM,MAT PF.PRODUCT.MASTER.REC,QL.ERROR,QL.ERROR.MSG)
+                  IF NOT(QL.ERROR) THEN
+                     PRICE = THE.RESULT "R2"
+                     PRICE.UOM = QL.PRICE.UOM
+                  END
+               END
+            END
+         END
+      END
+
+      RETURN
+
+************
+CHECK.TIERS:
+************
+      TIER1 = 0
+      TIER.DISC = ''
+      READ TIER.DETAIL.REC FROM CM.PARAMS.FV, "CM.TIER.1.DISC" ELSE
+         GOSUB ABORT.TRANS
+         DATA "V1":VM:PROGRAM.NAME:VM:DATE():VM:TIME():@AM:"CANNOT READ CM.TIER.1.DISC FROM CM-PARAMS":@AM:"!"
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      LOCATE PF.MST.SUB.RANGE.CD[1,4] IN TIER.DETAIL.REC<5> SETTING DISC.POS THEN
+         TIER.DISC = TIER.DETAIL.REC<6,DISC.POS>
+         TIER1 = 1
+      END ELSE
+         LOCATE PF.MST.PBOOK.SEQ[2,2] IN TIER.DETAIL.REC<3> SETTING DISC.POS THEN
+            TIER.DISC = TIER.DETAIL.REC<4,DISC.POS>
+            TIER1 = 1
+         END ELSE
+            LOCATE PF.MST.PBOOK.SEQ[1,1] IN TIER.DETAIL.REC<1> SETTING DISC.POS THEN
+               TIER.DISC = TIER.DETAIL.REC<2,DISC.POS>
+               TIER1 = 1
+            END
+         END
+      END
+      RETURN
+
+*******************************************************************************
+*************************
+CHECK.TICKET.MIN.MARGINS:
+*************************
+
+      IGNORE.USER = 'Y'
+      SET.GM.OUT = TRUE
+      SHOW.AUTH.BOX = TRUE
+      CALL BS.QUOTE.MARGIN.CHECK.TICKET(RQTE.HDR.KEY,MAT RQTE.HDR.REC,TICKET.NEEDS.AUTH,BRAND.PRICING.METHOD,IGNORE.USER,SET.GM.OUT,SHOW.AUTH.BOX,'')
+      IF NOT(TICKET.NEEDS.AUTH) THEN
+         RQH.STATUS = "A"
+      END ELSE
+** needs auth so add to auth request if not already there
+         RQH.STATUS = 'U'
+      END
+      CRT.VAR = @(0,18):EOL:SCREEN.1.PARTS<19> ; CRT CRT.VAR
+      CRT.VAR = @(0,19):EOL:SCREEN.1.PARTS<20> ; CRT CRT.VAR
+
+      RETURN
+
+**********************************************************************
+*************
+NEW.RULE.SUB:
+*************
+* Main subroutine used for new reprice rule
+      BEGIN CASE
+* For Price obtained code is equal to "CD"
+* If price is not changed and different price OBT code is "CD"
+         CASE QL.PRICE.OBTAINED = 'CD' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND NOT(PRICE.CHANGED)
+            NULL
+* If price is changed and different price OBT code is "CD"
+         CASE QL.PRICE.OBTAINED = 'CD' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND PRICE.CHANGED
+            MSG.TYPE = 1
+            GOSUB LINE.MESSAGES
+* If price is changed and different price OBT code is either TD,
+* BD or KT.
+         CASE QL.PRICE.OBTAINED = 'CD' AND PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"KT" AND PRICE.CHANGED
+            MSG.TYPE = 2
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is changed and different price OBT code is either BP,
+* RP or CP.
+         CASE QL.PRICE.OBTAINED = 'CD' AND PRICE.OBT.STATUS MATCHES "BP":VM:"RP":VM:"CP" AND PRICE.CHANGED
+            MSG.TYPE = 3
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is not changed and different price OBT code is any
+* other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'CD' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND NOT(PRICE.CHANGED)
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price OBT code is any
+* other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'CD' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND PRICE.INCREASE
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price OBT code is any
+* other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'CD' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 4
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* For price obtained code is equal to "TD"
+* If price is not changed and different price OBT code is "CD"
+         CASE QL.PRICE.OBTAINED = 'TD' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND NOT(PRICE.CHANGED)
+            NULL
+* If price is changed and different price OBT code is "CD"
+         CASE QL.PRICE.OBTAINED = 'TD' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND PRICE.CHANGED
+            MSG.TYPE = 1
+            GOSUB LINE.MESSAGES
+* If price is changed and different price OBT code is either
+* CD or BD or KT
+         CASE QL.PRICE.OBTAINED = 'TD' AND PRICE.OBT.STATUS MATCHES "CD":VM:"BD":VM:"KT" AND PRICE.CHANGED
+            MSG.TYPE = 2
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is changed and different price OBT code is either
+* BP or RP or CP.
+         CASE QL.PRICE.OBTAINED = 'TD' AND PRICE.OBT.STATUS MATCHES "BP":VM:"RP":VM:"CP" AND PRICE.CHANGED
+            MSG.TYPE = 3
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is not changed and different price obtained code
+* is any other than promotion or deals
+         CASE QL.PRICE.OBTAINED = 'TD' AND NOT(PRICE.OBT.STATUS MATCHES "CD":VM:"BD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND NOT(PRICE.CHANGED)
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price obtianed code
+* is any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'TD' AND NOT(PRICE.OBT.STATUS MATCHES "CD":VM:"BD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND PRICE.INCREASE
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price obtianed code
+* is any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'TD' AND NOT(PRICE.OBT.STATUS MATCHES "CD":VM:"BD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 4
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* For price obtained code is equal to "BD"
+* If price is not changed and different price OBT code is "BD"
+         CASE QL.PRICE.OBTAINED = 'BD' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND NOT(PRICE.CHANGED)
+            NULL
+* If price is changed and different price OBT code is "BD"
+         CASE QL.PRICE.OBTAINED = 'BD' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND PRICE.CHANGED
+            MSG.TYPE = 1
+            GOSUB LINE.MESSAGES
+* If price is changed and different price OBT code is either
+* TD or CD or KT.
+         CASE QL.PRICE.OBTAINED = 'BD' AND PRICE.OBT.STATUS MATCHES "CD":VM:"TD":VM:"KT" AND PRICE.CHANGED
+            MSG.TYPE = 2
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is changed and different price OBT code is either
+* BP or RP or CP.
+         CASE QL.PRICE.OBTAINED = 'BD' AND PRICE.OBT.STATUS MATCHES "BP":VM:"RP":VM:"CP" AND PRICE.CHANGED
+            MSG.TYPE = 3
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price in not changed and different price OBT code is
+* Any other than deals or promotions
+         CASE QL.PRICE.OBTAINED = 'BD' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"CD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND NOT(PRICE.CHANGED)
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price OBT code is
+* any other than deals or promotions
+         CASE QL.PRICE.OBTAINED = 'BD' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"CD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND PRICE.INCREASE
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price OBT code is
+* any other than deals or promotions
+         CASE QL.PRICE.OBTAINED = 'BD' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"CD":VM:"KT":VM:"BP":VM:"RP":VM:"CP") AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 4
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* For price obtained code is equal to "KT"
+* If price is not changed and different price OBT code is "KT"
+         CASE QL.PRICE.OBTAINED = 'KT' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND NOT(PRICE.CHANGED)
+            NULL
+* If price is changed and different price OBT code is "KT"
+         CASE QL.PRICE.OBTAINED = 'KT' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND PRICE.CHANGED
+            MSG.TYPE = 1
+            GOSUB LINE.MESSAGES
+* If price is changed and different price OBT code is either
+* CD or BD or TD.
+         CASE QL.PRICE.OBTAINED = 'KT' AND PRICE.OBT.STATUS MATCHES "CD":VM:"TD":VM:"BD" AND PRICE.CHANGED
+            MSG.TYPE = 2
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is changed and different price OBT code is either
+* BP or RP or CP
+         CASE QL.PRICE.OBTAINED = 'KT' AND PRICE.OBT.STATUS MATCHES "BP":VM:"RP":VM:"CP" AND PRICE.CHANGED
+            MSG.TYPE = 3
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is not changed and different price OBT code is
+* any other than deals or promotions
+         CASE QL.PRICE.OBTAINED = 'KT' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"BP":VM:"RP":VM:"CP") AND NOT(PRICE.CHANGED)
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'KT' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"BP":VM:"RP":VM:"CP") AND PRICE.INCREASE
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'KT' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"BP":VM:"RP":VM:"CP") AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 4
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* For price obtained code is equal to 'BP'
+* If price is not changed and different price OBT code is "BP"
+         CASE QL.PRICE.OBTAINED = 'BP' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND NOT(PRICE.CHANGED)
+            NULL
+* If price is changed and different price OBT code is "BP"
+         CASE QL.PRICE.OBTAINED = 'BP' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND PRICE.CHANGED
+            MSG.TYPE = 5
+            GOSUB LINE.MESSAGES
+* If price is changed and different price OBT code is either
+* CD or BD or TD.
+         CASE QL.PRICE.OBTAINED = 'BP' AND PRICE.OBT.STATUS MATCHES "CD":VM:"TD":VM:"BD":VM:"KT" AND PRICE.CHANGED
+            MSG.TYPE = 6
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is changed and different price OBT code is either
+* RP or CP
+         CASE QL.PRICE.OBTAINED = 'BP' AND PRICE.OBT.STATUS MATCHES "RP":VM:"CP" AND PRICE.CHANGED
+            MSG.TYPE = 7
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is not changed and different price OBT code is
+* any other than deals or promotions
+         CASE QL.PRICE.OBTAINED = 'BP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"RP":VM:"CP") AND NOT(PRICE.CHANGED)
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'BP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"RP":VM:"CP") AND PRICE.INCREASE
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'BP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"RP":VM:"CP") AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 4
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* For price obtained code is equal to 'RP'
+* If price is not changed and different price OBT code is "RP"
+         CASE QL.PRICE.OBTAINED = 'RP' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND NOT(PRICE.CHANGED)
+            NULL
+* If price is changed and different price OBT code is "RP"
+         CASE QL.PRICE.OBTAINED = 'RP' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND PRICE.CHANGED
+            MSG.TYPE = 8
+            GOSUB LINE.MESSAGES
+* If price is changed and different price OBT code is either
+* CD or BD or TD.
+         CASE QL.PRICE.OBTAINED = 'RP' AND PRICE.OBT.STATUS MATCHES "CD":VM:"TD":VM:"BD":VM:"KT" AND PRICE.CHANGED
+            MSG.TYPE = 6
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is changed and different price OBT code is either
+* BP or CP
+         CASE QL.PRICE.OBTAINED = 'RP' AND PRICE.OBT.STATUS MATCHES "BP":VM:"CP" AND PRICE.CHANGED
+            MSG.TYPE = 9
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is not changed and different price OBT code is
+* any other than deals or promotions
+         CASE QL.PRICE.OBTAINED = 'RP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"BP":VM:"CP") AND NOT(PRICE.CHANGED)
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'RP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"BP":VM:"CP") AND PRICE.INCREASE
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'RP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"BP":VM:"CP") AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 4
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* For price obtained code is equal to 'CP'
+* If price is not changed and different price OBT code is "CP"
+         CASE QL.PRICE.OBTAINED = 'CP' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND NOT(PRICE.CHANGED)
+            NULL
+* If price is changed and different price OBT code is "CP"
+         CASE QL.PRICE.OBTAINED = 'CP' AND QL.PRICE.OBTAINED = PRICE.OBT.STATUS AND PRICE.CHANGED
+            MSG.TYPE = 10
+            GOSUB LINE.MESSAGES
+* If price is changed and different price OBT code is either
+* CD or BD or TD.
+         CASE QL.PRICE.OBTAINED = 'CP' AND PRICE.OBT.STATUS MATCHES "CD":VM:"TD":VM:"BD":VM:"KT" AND PRICE.CHANGED
+            MSG.TYPE = 6
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is changed and different price OBT code is either
+* BP or RP
+         CASE QL.PRICE.OBTAINED = 'CP' AND PRICE.OBT.STATUS MATCHES "BP":VM:"RP" AND PRICE.CHANGED
+            MSG.TYPE = 11
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is not changed and different price OBT code is
+* any other than deals or promotions
+         CASE QL.PRICE.OBTAINED = 'CP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"BP":VM:"RP") AND NOT(PRICE.CHANGED)
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'CP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"BP":VM:"RP") AND PRICE.INCREASE
+            MSG.TYPE = 4
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price OBT code is
+* any other than deals or promotions.
+         CASE QL.PRICE.OBTAINED = 'CP' AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"BD":VM:"CD":VM:"KT":VM:"BP":VM:"RP") AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 4
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* For price obtained code is any non-deal or promotion
+* If price is changed and different price OBT code is either
+* TD or CD or BD or KT
+         CASE NOT(QL.PRICE.OBTAINED MATCHES "TD":VM:"CD":VM:"BD":VM:"KT":VM:"BP":VM:"CP":VM:"RP") AND PRICE.OBT.STATUS MATCHES "TD":VM:"CD":VM:"BD":VM:"KT" AND PRICE.CHANGED
+            MSG.TYPE = 1
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is increased and different price OBT code is either
+* BP or CP or RP.
+         CASE NOT(QL.PRICE.OBTAINED MATCHES "TD":VM:"CD":VM:"BD":VM:"KT":VM:"BP":VM:"CP":VM:"RP") AND PRICE.OBT.STATUS MATCHES "BP":VM:"CP":VM:"RP" AND PRICE.INCREASE
+            MSG.TYPE = 12
+            GOSUB LINE.MESSAGES
+            RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+* If price is decreased and different price OBT code is either
+* BP or CP or RP.
+         CASE NOT(QL.PRICE.OBTAINED MATCHES "TD":VM:"CD":VM:"BD":VM:"KT":VM:"BP":VM:"CP":VM:"RP") AND PRICE.OBT.STATUS MATCHES "BP":VM:"CP":VM:"RP" AND PRICE.DECREASE
+            IF QUOTE.PRICE.DECREASE THEN
+               MSG.TYPE = 12
+               GOSUB LINE.MESSAGES
+               RQL.PRICE.OBTAINED = PRICE.OBT.STATUS
+            END
+* If price increased or decreased or not changed and different
+* price OBT code is any non-deal or promotion.
+         CASE NOT(QL.PRICE.OBTAINED MATCHES "TD":VM:"CD":VM:"BD":VM:"KT":VM:"BP":VM:"CP":VM:"RP") AND NOT(PRICE.OBT.STATUS MATCHES "TD":VM:"CD":VM:"BD":VM:"KT":VM:"BP":VM:"CP":VM:"RP")
+            IF (QL.PRICE.OBTAINED MATCHES "M2":VM:"M3":VM:"M4") THEN
+* Leave PRICING set to False if M2, M3, M4 and a CCF brand
+            END ELSE
+               PRICING = TRUE
+            END
+            GOSUB ASSIGN.VALUE.NEW.RULE
+
+         CASE 1
+* Default
+      END CASE
+      RETURN
+**********************************************************************
+**************
+LINE.MESSAGES:
+**************
+
+* This routine is used to store the messages based on pricing.
+      LINE.MESSAGE<1,-1> = II
+      KEEP.TEMP = TRUE
+      BEGIN CASE
+         CASE MSG.TYPE = 1
+            LINE.MESSAGE<2,-1> = "New customer deal price"
+         CASE MSG.TYPE = 2
+            LINE.MESSAGE<2,-1> = "New customer deal in place"
+         CASE MSG.TYPE = 3
+            LINE.MESSAGE<2,-1> = "Promotion in place"
+         CASE MSG.TYPE = 4
+            LINE.MESSAGE<2,-1> = "Customer Deal no longer in place"
+         CASE MSG.TYPE = 5
+            LINE.MESSAGE<2,-1> = "New branch promotion price"
+         CASE MSG.TYPE = 6
+            LINE.MESSAGE<2,-1> = "Customer deal in place"
+         CASE MSG.TYPE = 7
+            LINE.MESSAGE<2,-1> = "Regional/Company promotion in place"
+         CASE MSG.TYPE = 8
+            LINE.MESSAGE<2,-1> = "New regional promotion price"
+         CASE MSG.TYPE = 9
+            LINE.MESSAGE<2,-1> = "Branch/Company promotion in place"
+         CASE MSG.TYPE = 10
+            LINE.MESSAGE<2,-1> = "New company promotion price"
+         CASE MSG.TYPE = 11
+            LINE.MESSAGE<2,-1> = "Branch/Regional promotion in place"
+         CASE 1
+            LINE.MESSAGE<2,-1> = "Branch/Region/Company promotion price"
+
+      END CASE
+      GOSUB ASSIGN.VALUE.NEW.RULE
+      RETURN
+**********************************************************************
+**********************
+ASSIGN.VALUE.NEW.RULE:
+**********************
+* This routine is used assign the required values to required files.
+      GOSUB ASSIGN.OLD.VALUE
+* If the pricing OBT code is any non-deals or promotions and the
+* different price OBT code is also any non-deals or promotions
+      IF PRICING THEN
+         GOSUB PRICE.METHOD.NEW.RULE
+      END ELSE
+         INPUT.ARRAY = ""
+         OUTPUT.ARRAY = ""
+         INPUT.ARRAY<1> = "REPRICE.A.MANUALLY.QUOTED.LINE"
+         INPUT.ARRAY<2> = TP1
+         INPUT.ARRAY<3> = TP1.UOM
+         INPUT.ARRAY<4> = QL.PRICE.OBTAINED
+         INPUT.ARRAY<5> = REPRICE
+         INPUT.ARRAY<6> = PRESENT.REPRICE.QUOTE
+         INPUT.ARRAY<7> = PRICE.SQ
+         INPUT.ARRAY<8> = PRICE.UOM.SQ
+         INPUT.ARRAY<9> = QL.PRICE
+         INPUT.ARRAY<10> = QL.PRICE.UOM
+         INPUT.ARRAY<11> = QL.TP1.PRICE
+         INPUT.ARRAY<12> = QL.TP1.PR.UOM
+         INPUT.ARRAY<13> = LOWER(LINE.MESSAGE)
+         INPUT.ARRAY<14> = II
+         INPUT.ARRAY<15> = QUOTE.PRICE.DECREASE
+
+         CALL SQ.REPRICE.ACTIONS(INPUT.ARRAY, OUTPUT.ARRAY)
+
+         PRICE = OUTPUT.ARRAY<3>
+         PRICE.UOM = OUTPUT.ARRAY<4>
+         LINE.MESSAGE = RAISE(OUTPUT.ARRAY<5>)
+
+         IF PRICE.CHANGED THEN
+            GOSUB SET.PRICE.TO.CSA.IF.LOWER
+         END
+
+                                         ; * To calculating the prices
+         GOSUB EXT.CALCULATION
+      END
+
+      GOSUB SORT.HEADER.LINE.DETAILS
+
+      RETURN
+**********************************************************************
+**********************
+PRICE.METHOD.NEW.RULE:
+**********************
+* For pricing methods.
+
+      IF RQL.PRICE.METHOD MATCHES "TL":VM:"AC":VM:"LS":VM:"SL" THEN
+         CHANGED = "PRICE"
+         BEGIN CASE
+
+            CASE RQL.TP1.PRICE < TP1     ; * If TP1 has increased
+               KEEP.TEMP = TRUE
+               INC.% = TP1 / RQL.TP1.PRICE
+               PRICE = (PRICE * INC.%)'R2'
+               GOSUB CHECK.PRICE.DOESNT.EXCEED.CSA
+
+            CASE RQL.TP1.PRICE > TP1     ; * If TP1 has decreased
+
+               IF QUOTE.PRICE.DECREASE THEN
+
+                  KEEP.TEMP = TRUE
+                  INC.% = TP1 / RQL.TP1.PRICE
+                  PRICE = (PRICE * INC.%)'R2'
+
+               END
+
+               GOSUB SET.PRICE.TO.CSA.IF.LOWER
+
+         END CASE
+         CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COST,COST.UOM,TP1,TP1.UOM,PLUS.%,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,PR%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,EXT.COST,EXT.PROFIT,DISCOUNT.%,"","","","","")
+         CALL SQ.PRICE.FORMULAE(RQL.PRICE.METHOD,CHANGED,COMPANY.COST,COMPANY.COST.UOM,TP1,TP1.UOM,COMPANY.MARKUP,LESS.%,QTY,QTY.UOM,PRICE,PRICE.UOM,COMPANY.GM%,MAIN.UOM,ALT.UOM.C,ALT.UOM.F,EXT.PRICE,ERROR,II,COMPANY.COSTSALE,COMPANY.PROFIT,"","","","","","")
+
+         IF KEEP.TEMP AND RQL.PRICE.METHOD = "LS" THEN
+            RQL.PRFTMRG = PR%
+         END
+      END
+      RETURN
+**********************************************************************
+****************
+EXT.CALCULATION:
+****************
+* This subroutine is used to reprice calculation.
+
+      LOCATE MAIN.UOM IN ALT.UOM.C<1> SETTING POS ELSE
+         INS MAIN.UOM BEFORE ALT.UOM.C<1,1>
+         INS "1.0000" BEFORE ALT.UOM.F<1,1>
+      END
+
+* For cost factor
+      LOCATE COST.UOM IN ALT.UOM.C<1> SETTING POS THEN
+         COST.FACTOR = ALT.UOM.F<1,POS>
+      END ELSE
+         COST.FACTOR = 1
+      END
+
+* For quantity factor
+      LOCATE QTY.UOM IN ALT.UOM.C<1> SETTING POS THEN
+         QTY.FACTOR = ALT.UOM.F<1,POS>
+      END ELSE
+         QTY.FACTOR = 1
+      END
+
+* For price factor
+      LOCATE PRICE.UOM IN ALT.UOM.C<1> SETTING POS THEN
+         PRICE.FACTOR = ALT.UOM.F<1,POS>
+      END ELSE
+         PRICE.FACTOR = 1
+      END
+
+* For TP1.FACTOR
+      LOCATE TP1.UOM IN ALT.UOM.C<1> SETTING POS THEN
+         TP1.FACTOR = ALT.UOM.F<1,POS>
+      END ELSE
+         TP1.FACTOR = 1
+      END
+
+* Calculating price, cost and profit
+      EXT.PRICE = (PRICE * RQL.QTY * QTY.FACTOR) / PRICE.FACTOR
+      EXT.COST = (COST * RQL.QTY * QTY.FACTOR) / COST.FACTOR
+      EXT.PROFIT = EXT.PRICE - EXT.COST
+
+      IF RQL.QTY = 0 THEN
+* Calculate PR% on Cost and Price
+         PART.SUM = (PRICE * COST.FACTOR) / PRICE.FACTOR
+         IF PART.SUM = 0 THEN
+            PR% = 0
+         END ELSE
+            PR% = ((PART.SUM - COST) * 100) / PART.SUM
+         END
+      END ELSE
+* Calculate PR% on extended price and cost
+         IF EXT.PRICE = 0 THEN
+            PR% = 0
+         END ELSE
+            PR% = (EXT.PROFIT * 100) / EXT.PRICE
+         END
+      END
+
+      PR% = PR%'R2'
+      COMPANY.GM% = PR%
+      EXT.PRICE = EXT.PRICE 'R2'
+      EXT.COST = EXT.COST 'R2'
+      EXT.PROFIT = EXT.PROFIT 'R2'
+
+* To calculate the discount%
+      DISCOUNT% = ""
+      PART.SUM = (PRICE * TP1.FACTOR) / PRICE.FACTOR
+      IF TP1 + 0 = 0 THEN
+         DISCOUNT% = 0
+      END ELSE
+         DISCOUNT% = 100 - (100 * PART.SUM / TP1)
+      END
+      DISCOUNT% = DISCOUNT%'R2'
+      COMPANY.COSTSALE = EXT.COST
+      COMPANY.COST = COST
+      COMPANY.COST.UOM = COST.UOM
+
+* calculate plussage
+      IF COST = 0 THEN
+         PLUS.% = 0
+      END ELSE
+         PLUS.% = ((PRICE * COST.FACTOR * 100) / (COST * PRICE.FACTOR)) - 100
+      END
+      PLUS.% = PLUS.%'R2'
+
+* calculate lessage
+      IF TP1 = 0 THEN
+         LESS.% = 0
+      END ELSE
+         LESS.% = 100 - (PRICE * TP1.FACTOR * 100) / (TP1 * PRICE.FACTOR)
+      END
+      LESS.% = LESS.%'R2'
+
+      RETURN
+
+**********************************************************************
+*************************
+SORT.HEADER.LINE.DETAILS:
+*************************
+* This subroutine is commonly used for both old and new quote
+* repricing process.
+*
+* --------- Sort Out Header Totals
+*
+      RQH.TOTAL.VALUE = RQH.TOTAL.VALUE - RQL.EXT.PRICE + EXT.PRICE
+      RQH.TOTAL.VALUE = RQH.TOTAL.VALUE'R2'
+
+      RQH.PROFIT.VALUE = RQH.PROFIT.VALUE - RQL.PROFIT + EXT.PROFIT
+      RQH.PROFIT.VALUE = RQH.PROFIT.VALUE'R2'
+
+      IF RQH.TOTAL.VALUE # 0 THEN
+         RQH.PR.MRG = ((RQH.PROFIT.VALUE * 100) / RQH.TOTAL.VALUE)'R2'
+      END ELSE
+         RQH.PR.MRG = 0 'R2'
+      END
+      RQH.COST.VALUE = RQH.COST.VALUE - RQL.COSTSALE + EXT.COST
+
+      IF RQH.LUMP.LINES THEN
+         IF RQL.PRICE.METHOD = "LS" THEN
+            RQH.LUMP.PROFIT = RQH.LUMP.PROFIT - RQL.PROFIT + EXT.PROFIT
+         END
+      END
+
+      IF QL.MNPROFIT # 2 THEN
+         RQH.COMPANY.COST.VALUE = RQH.COMPANY.COST.VALUE - RQL.COMPANY.COSTSALE + COMPANY.COSTSALE 'R2'
+      END ELSE
+         RQH.COMPANY.COST.VALUE = RQH.COMPANY.COST.VALUE - RQL.COSTSALE + EXT.COST 'R2'
+      END
+      RQH.COMPANY.PROFIT.VALUE = RQH.TOTAL.VALUE - RQH.COMPANY.COST.VALUE
+      IF RQH.TOTAL.VALUE # 0 THEN
+         RQH.COMPANY.PR.MRG = ((RQH.COMPANY.PROFIT.VALUE * 100) / RQH.TOTAL.VALUE) 'R2'
+      END ELSE
+         RQH.COMPANY.PR.MRG = 0'R2'
+      END
+
+      IF RQH.LUMP.LINES THEN
+         IF RQL.PRICE.METHOD = "LS" THEN
+            IF QL.MNPROFIT # 2 THEN
+               RQH.COMPANY.LUMP.PROFIT.VALUE = RQH.COMPANY.LUMP.PROFIT.VALUE - (RQL.EXT.PRICE - RQL.COMPANY.COSTSALE) + (EXT.PRICE - COMPANY.COSTSALE)
+            END ELSE
+               RQH.COMPANY.LUMP.PROFIT.VALUE = RQH.COMPANY.LUMP.PROFIT.VALUE - RQL.PROFIT + EXT.PROFIT
+            END
+         END
+      END
+*
+* --------- Sort Out Line Details
+*
+      RQL.COMPANY.GM% = COMPANY.GM%
+      RQL.COMPANY.COSTSALE = COMPANY.COSTSALE
+      RQL.COMPANY.COST.PRICE = COMPANY.COST
+      RQL.COMPANY.COST.PR.UOM = COMPANY.COST.UOM
+      RQL.PROFIT = EXT.PROFIT
+      RQL.COSTSALE = EXT.COST
+      RQL.MARKUP = PLUS.%
+      RQL.TP1.LESS.% = LESS.%
+      RQL.QTY = QTY
+      RQL.QTY.UOM = QTY.UOM
+      RQL.PRICE = PRICE
+      RQL.PRICE.UOM = PRICE.UOM
+      RQL.GM.% = PR%
+      RQL.ORD.DISC.% = DISCOUNT.%
+      RQL.EXT.PRICE = EXT.PRICE
+      RQL.PRICE.DATE = ITODAY
+      RQL.PRICE.USERID = USERID
+      IF QL.PRICE # RQL.PRICE THEN
+         RQL.MPP.PRICE = RQL.PRICE
+         RQL.MPP.PRICE.OBT = PRICE.OBT.STATUS
+      END
+      IF TIER1 THEN
+         RQL.TIER.DETAILS<1,1> = TIER.DISC
+         RQL.TIER.DETAILS<1,2> = ORIG.TP1
+      END ELSE
+         RQL.TIER.DETAILS = ''
+      END
+
+      IF AMENDED.COST THEN
+* Leave amended cost alone
+      END ELSE
+         RQL.COST.PRICE = COST
+         RQL.COST.PR.UOM = COST.UOM
+         RQL.LAST.RECOST.DATE = DATE()
+      END
+
+      RQL.PROD.COST = COST
+      RQL.PROD.COST.UOM = COST.UOM
+      RQL.TP1.PRICE = TP1
+      RQL.TP1.PR.UOM = TP1.UOM
+
+      RETURN
+***************************************************************************
+******************
+GET.PRICE.DETAILS:
+******************
+* Flags to identify the changes in price.
+      PRICE.CHANGED = FALSE
+      PRICE.INCREASE = FALSE
+      PRICE.DECREASE = FALSE
+      PRICING = FALSE
+* Cost different on quote line to the product file cost
+      IF RQL.COST.PRICE = RQL.PROD.COST THEN
+         AMENDED.COST = FALSE
+      END ELSE
+         AMENDED.COST = TRUE
+      END
+* To find the Quantity factor, Cost factor, Price factor.
+      MAIN.UOM = PF.MST.MAIN.UOM
+      ALT.UOM.C = ''
+      ALT.UOM.F = ''
+      ALT.CNT = DCOUNT(PF.MST.ALT.UOM,VM)
+      FOR ALT.LOOP = 1 TO ALT.CNT
+         ALT.UOM.C<1,ALT.LOOP> = PF.MST.ALT.UOM<1,ALT.LOOP>
+         ALT.UOM.F<1,ALT.LOOP> = PF.MST.ALT.UOM.FACT<1,ALT.LOOP> / 10000
+      NEXT ALT.LOOP
+* For timber lines
+      IF RQL.TIMBER.LINES GE 1 THEN
+         GOSUB STRIP.OUT.TE
+      END
+
+* Assigning the values to local variables before calling
+* CM.GETPRICE.M
+      ORD.QTY = QL.QTY
+      ORD.QTY.UOM = QL.QTY.UOM
+      ORIG.PRICE.DATE= NULL
+      PRICE.OBT.STATUS = ''
+      SALE.TYPE = QH.SALE.TYPE
+      USE.TP1 = FALSE
+      PRICE.BASIS = PF.MST.PRICE.BASIS
+      ONLINE = 1
+      PROD.CODE = QL.PROD.CODE
+      CSA.PRICE.SQ = 0
+      CSA.PRICE.UOM.SQ = ''
+      PROM.PRICE.SQ = 0
+      PROM.PRICE.UOM.SQ = ''
+      PRICE.SQ = 0
+      PRICE.UOM.SQ = ''
+      PROM.OBT.STATUS.SQ = ''
+
+      IF ORD.QTY = '' THEN ORD.QTY = 0
+
+      IF ORD.QTY = 0 THEN ORD.QTY = 1
+      IF ORD.QTY.UOM = '' THEN ORD.QTY.UOM = PF.MST.DEF.POS.QTY.UOM
+      IF QH.CCARD.NO # "" THEN
+         CC.FLG = 2
+      END
+      IF (BRAND.PRICING.METHOD # '') THEN
+         CALL BS.CHECK.PRICING.ACCOUNT(QH.CONT.MAJOR.NO, '', '', '', '', '', '', '')
+      END
+      PRICING.DATE = ""
+      FIXED.PRICE.DATE = ""
+      CALL BS.OE.GET.FIXED.PRICE.DATE(CUST.CODE,PRICING.DATE,FIXED.PRICE.DATE,QH.CONT.MAJOR.NO,'','')
+      IF FIXED.PRICE.DATE NE "" THEN
+         ORIG.PRICE.DATE = FIXED.PRICE.DATE
+      END
+
+      MATREAD PF.PM.VERSIONS.REC FROM PF.PM.VERSIONS.FV,RQL.PROD.CODE THEN
+         NO.VERS = DCOUNT(PF.PMV.EFF.DATE<1>,@VM)
+         FOR V = NO.VERS TO 1 STEP -1
+            IF PF.PMV.STATUS<1,V> NE 'C' THEN
+               DEL PF.PMV.EFF.DATE<1,V>
+               DEL PF.PMV.STATUS<1,V>
+            END
+         NEXT V
+
+         LOCATE ORIG.PRICE.DATE IN PF.PMV.EFF.DATE<1> BY 'AR' SETTING VPOS ELSE
+            IF ORIG.PRICE.DATE = "" THEN
+               VPOS -= 1
+            END ELSE
+               IF VPOS > 1 THEN VPOS -= 1
+            END
+         END
+         IF VPOS THEN
+            RET.DATE = PF.PMV.EFF.DATE<1,VPOS>
+            MATREAD PF.PRODUCT.MASTER.REC FROM PF.PRODUCT.MASTER.AUD.FV,RQL.PROD.CODE:"*":RET.DATE ELSE
+            END
+         END
+      END
+* Calling the CM.GETPRICE.M
+      CALL CM.GETPRICE.M
+      COST = COST.SQ
+      COST.UOM = COST.UOM.SQ
+
+      RETURN
+***************************************************************************
+*****************
+ASSIGN.OLD.VALUE:
+*****************
+* This subroutine is commonly used for both old and new quote
+* repricing process.
+* If the pricing method is not then check the tiers.
+      IF BRAND.PRICING.METHOD # "K" THEN
+         GOSUB CHECK.TIERS
+      END ELSE
+         TIER1 = 0
+      END
+* Assigning all the known values to local variable.
+      ORIG.TP1 = TP1
+      IF TIER1 THEN
+         TP1 = (TP1 - ((TP1 * TIER.DISC)/100)) 'R2'
+      END
+      PLUS.% = RQL.MARKUP
+      LESS.% = RQL.TP1.LESS.%
+      QTY = RQL.QTY
+      QTY.UOM = RQL.QTY.UOM
+      PRICE = RQL.PRICE
+      PRICE.UOM = RQL.PRICE.UOM
+      PR% = RQL.GM.%
+      DISCOUNT.% = RQL.ORD.DISC.%
+      EXT.PRICE = RQL.EXT.PRICE
+      EXT.PROFIT = RQL.PROFIT
+      EXT.COST = RQL.COSTSALE
+      COMPANY.COST = PF.MST.COST / 100
+      COMPANY.COST.UOM = PF.MST.COST.UOM
+      COMPANY.COSTSALE = RQL.COMPANY.COSTSALE
+      COMPANY.PROFIT = 0
+      COMPANY.GM% = RQL.COMPANY.GM%
+      COMPANY.MARKUP = 0
+      RETURN
+***************************************************************************
+****************
+GET.TP1.DETAILS:
+****************
+* This subroutine is commonly used for both old and new quote
+* repricing process.
+      BEGIN CASE
+         CASE LEVEL.USED.FLAG = "B"
+*            Price details from PF-BRN-COST-AND-PRICES
+            IF NOT(PRESENT.REPRICE.QUOTE) THEN
+               COST = PF.BCAP.COST / 100
+               COST.UOM = PF.BCAP.COST.UOM
+            END
+            IF BRAND.PRICING.METHOD = "K" THEN
+               TP1 = PF.MST.KEYLINE.HSP / 100
+               TP1.UOM = PF.MST.KEYLINE.HSP.UOM
+               IF TP1 = '' OR BRAND.FAILURE THEN
+                  TP1 = PF.BCAP.SELLING.PRICES<1,1> / 100
+                  TP1.UOM = PF.BCAP.SELLING.PRICE.UOMS<1,1>
+               END
+            END ELSE
+               TP1 = PF.BCAP.SELLING.PRICES<1,1> / 100
+               TP1.UOM = PF.BCAP.SELLING.PRICE.UOMS<1,1>
+            END
+
+* This routine expects decimal points to be in the right place.
+* PF-BRANCH-COSTS-AND-PRICES stores prices with 2 dp implied.
+* Therefore each price needs to be divided by 100.
+
+         CASE LEVEL.USED.FLAG = "P"
+*            Price details from PF-PRODUCT-MASTER
+            IF NOT(PRESENT.REPRICE.QUOTE) THEN
+               COST = (COST.PRICE / 100)'R2'
+               COST.UOM = COST.PRICE.UOM
+            END
+            IF BRAND.PRICING.METHOD = "K" THEN
+               TP1 = PF.MST.KEYLINE.HSP / 100
+               TP1.UOM = PF.MST.KEYLINE.HSP.UOM
+               IF TP1 = '' OR BRAND.FAILURE THEN
+                  TP1 = PF.MST.SELLING.PRICES<1,1> / 100
+                  TP1.UOM = PF.MST.SELLING.PRICE.UOMS<1,1>
+               END
+            END ELSE
+               TP1 = PF.MST.SELLING.PRICES<1,1> / 100
+               TP1.UOM = PF.MST.SELLING.PRICE.UOMS<1,1>
+            END
+      END CASE
+      RETURN
+***************************************************************************
+ACCEPT.REPRICE:
+***************
+      IF NOT(KEEP.TEMP) THEN
+         GOSUB START.TRANS
+         FOR XX = 1 TO QH.NO.OF.LINES
+            TE.KEY = XX'R%3':'|':RQTE.HDR.KEY
+            MATREAD QTE.LINE.REC FROM QUOTE.LINE.FV,TE.KEY THEN
+               FOR ZZ = 1 TO QL.TIMBER.LINES
+                  DELETE TIMBER.LINE.FV,TE.KEY:'*':ZZ
+               NEXT ZZ
+            END
+
+            DELETE QUOTE.LINE.FV,XX"R%3":'|':RQTE.HDR.KEY
+         NEXT XX
+         DELETE QUOTE.HEADER.FV,RQTE.HDR.KEY
+         DELETE POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE
+
+         CONTROL = 1
+         GOSUB END.TRANS
+      END
+
+      GOSUB START.TRANS
+      QUOTE.NUMBER = QTE.HDR.KEY
+      MAT QTE.HDR.REC = MAT RQTE.HDR.REC
+      PRETEND.ITS.NEW = FALSE
+      CALL SQ.UPDATE.ANALYSIS.NEW(PRETEND.ITS.NEW,'','','')
+      MATREAD QTE.HDR.REC FROM QUOTE.HEADER.FV,QTE.HDR.KEY THEN
+         MATBUILD OLD.RECORD FROM QTE.HDR.REC
+         QH.PRICE.EXPIRY.DATE = DATE() + PERIOD
+         QH.REPRICED.DATE = DATE()
+         TEMP.SUB.TOT = 0
+         TEMP.ZERO.TOTAL = FALSE
+         FOR XX = 1 TO QH.NO.OF.LINES
+            MATREAD RQTE.LINE.REC FROM QUOTE.LINE.FV,XX"R%3":'|':RQTE.HDR.KEY THEN
+               BEGIN CASE
+                  CASE RQL.PROD.CODE = "H"
+                     TEMP.SUB.TOT = 0
+                  CASE RQL.PROD.CODE = "T"
+                     IF TEMP.ZERO.TOTAL = TRUE THEN TEMP.SUB.TOT = 0
+                     RQL.EXT.PRICE = TEMP.SUB.TOT
+                     TEMP.SUB.TOT = 0
+                     TEMP.ZERO.TOTAL = FALSE
+                  CASE RQL.EXT.PRICE = 0
+                     TEMP.ZERO.TOTAL = TRUE
+                  CASE 1
+                     TEMP.SUB.TOT += RQL.EXT.PRICE
+               END CASE
+* QL.NEW.PRICE value is set to null in Accept reprice option
+               RQL.NEW.PRICE = ''
+               MATWRITE RQTE.LINE.REC ON QUOTE.LINE.FV,XX"R%3":'|':QTE.HDR.KEY
+               FOR X = 1 TO RQL.TIMBER.LINES
+                  READ TE.REC FROM TIMBER.LINE.FV,XX'R%3':'|':RQTE.HDR.KEY:'*':X THEN
+                     WRITE TE.REC TO TIMBER.LINE.FV,XX'R%3':'|':QTE.HDR.KEY:'*':X
+                     DELETE TIMBER.LINE.FV,XX'R%3':'|':RQTE.HDR.KEY:'*':X
+                  END
+               NEXT X
+
+               DELETE QUOTE.LINE.FV,XX"R%3":'|':RQTE.HDR.KEY
+            END
+         NEXT XX
+         MATREAD RQTE.HDR.REC FROM QUOTE.HEADER.FV,RQTE.HDR.KEY THEN
+            QH.AMENDED.DATE = ITODAY
+            QH.STATUS = RQH.STATUS
+            QH.STATUS.DTE = RQH.STATUS.DTE
+            QH.STATUS.USERID= RQH.STATUS.USERID
+            QH.TOTAL.VALUE = RQH.TOTAL.VALUE
+            QH.PROFIT.VALUE = RQH.PROFIT.VALUE
+            QH.PR.MRG = RQH.PR.MRG
+            QH.COST.VALUE = RQH.COST.VALUE
+            QH.LUMP.PROFIT = RQH.LUMP.PROFIT
+            QH.COMPANY.COST.VALUE = RQH.COMPANY.COST.VALUE
+            QH.COMPANY.PROFIT.VALUE = RQH.COMPANY.PROFIT.VALUE
+            QH.COMPANY.PR.MRG = RQH.COMPANY.PR.MRG
+            QH.COMPANY.LUMP.PROFIT.VALUE = RQH.COMPANY.LUMP.PROFIT.VALUE
+
+            MATBUILD NEW.RECORD FROM QTE.HDR.REC
+            CHECK.ERROR = NULL
+
+            CALL SQ.CHECK.QUOTE.HDR.CHANGES(QTE.HDR.KEY, NEW.RECORD, QTE.HDR.KEY,
+               OLD.RECORD, CHECK.ERROR)
+
+            MATWRITE QTE.HDR.REC ON QUOTE.HEADER.FV,QTE.HDR.KEY
+            DELETE QUOTE.HEADER.FV,RQTE.HDR.KEY
+         END
+         READ PMC.R FROM POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE ELSE
+            PMC.R = ""
+         END
+         WRITE PMC.R ON POS.MARGIN.CONFIRMED.FV,QTE.HDR.KEY:"*":QH.QTE.DATE
+         DELETE POS.MARGIN.CONFIRMED.FV,RQTE.HDR.KEY:"*":QH.QTE.DATE
+      END
+      GOSUB END.TRANS
+      CONTROL = 1
+      RETURN
+***************************************************************************
+      INCLUDE INCLUDES TRANS.BOUNDS
+
+   END

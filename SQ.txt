@@ -1,0 +1,3115 @@
+      SUBROUTINE SQ.ACCESS(QUOTE.NO,DCO.FLG,CALLING.PROGRAM,MODE,SPARE3,SPARE4)
+TPVERDATA=''
+TPVERDATA := 'TPVERSION=000000007;'
+TPVERDATA := 'TPVERSTAMP=1736567933;'
+TPVERDATA := 'TPVERDESC=;'
+TPVERDATA := 'TPRELEASE=000019654;'
+TPVERDATA := 'TPCOMMENT=;'
+TPVERDATA := 'TPRELEASEID=15717.38;'
+$OPTIONS REALITY
+$OPTIONS HEADER.DATE
+      PROGRAM.NAME="SQ.ACCESS"
+
+      INCLUDE DG-INCLUDES TCSTANDARD
+      INCLUDE DG-INCLUDES DEFFUN.INCLUDES
+*
+* Used to access a sales quote. Returns quote number in QUOTE.NO
+*
+* MODE = "VIEW" if quote chosen through 'View' option.
+*      = "LINE" if quote chosen through 'Line' option.
+*
+* Author       : P. Spurr
+* Date Written :  6th November 1993
+*
+* AMENDMENTS
+*
+*  Job      Date  Prog  Comments
+* ====  ========  ====  ========
+* 13923r3  28/01/10 SCHID Added the field Quote Type both in
+*                         Header and Detail Section when that particular
+*                         Branch is Having a Valid Quote Type
+* 14320r22 17/11/10 RADLS Added Showroom filter
+* 14427r04 27/12/10 PKARU Code to validate Product Code Format
+* 14453r05 18/12/10 MORAR Set showrrom to N for calls from BS.OE.CUSTOMER.DETAILS
+* 14641r08 11/10/11 SKASI Displaying Branded Customer in SQCPY
+* 15015r1  15/10/12 ANDRM Efficiency gains - close the potential loop
+* 15468r03 03/05/16 dhend Use token to read PURCHASING-CARD
+* 15536r27 24/02/17 brrob PRB0005487 - 3144 - Variable previously undefined
+* 15699    08/04/22 phiel Oracle Supplier Code Format change 1A4N to 1A4N:VM:5N
+* 15717r38 15/11/22 keerr Replaced hard coded customer validation with dynamic
+*******************************************************************************
+* Change of Product Code format
+      INCLUDE INCLUDES MASKS.COMMON
+
+***************
+* INITIALISE
+***************
+
+      EQU EOL TO CLEOL
+      EQU EOS TO CLEOS
+      EQU TRUE TO 1
+      EQU FALSE TO 0
+      EQU NULL TO ""
+      EQU SUPPLIER.PATTERN TO '1A4N':@VM:'5N'
+
+      INCLUDE INCLUDES QUOTE.COMMON
+      INCLUDE INCLUDES PR.COMMON
+      INCLUDE INCLUDES QUOTE.RETR.COMMON
+      INCLUDE INCLUDES GETPRICE.COMMON
+      INCLUDE INCLUDES COMMON.SCREEN
+      INCLUDE INCLUDES BS.OE.PARAMS.COMMON
+      INCLUDE INCLUDES EQU.PL.SUPPLIER.DIM
+
+      ERR = ''
+      ACCOUNT.NAME = OCONV(@WHO,'MCU')
+
+      INCLUDE INCLUDES OPEN.FILE.SCREENS
+      INCLUDE INCLUDES OPEN.FILE.TERMWORK
+      INCLUDE INCLUDES OPEN.FILE.SY.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.BRN
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.HEADER
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.PO
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.CUST
+      INCLUDE INCLUDES OPEN.FILE.POS.CUSTOMER
+      INCLUDE INCLUDES OPEN.FILE.CASH.CUSTOMER
+      INCLUDE INCLUDES OPEN.FILE.PF.PRODUCT.MASTER
+      INCLUDE INCLUDES OPEN.FILE.CUST.XREF
+      INCLUDE INCLUDES OPEN.FILE.SQ.CUST.PRODUCT.XREF
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.SITE
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.ESTR
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.REP
+      INCLUDE INCLUDES OPEN.FILE.PURCHASING.CARD
+      INCLUDE INCLUDES OPEN.FILE.PL.SUPPLIER
+      INCLUDE INCLUDES OPEN.FILE.BRN.DETAIL
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.SUPP
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.SUPP.REF
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.PO.AGREEMENT
+      INCLUDE INCLUDES OPEN.FILE.QUOTE.XREF.QCP
+      INCLUDE INCLUDES OPEN.FILE.BRANCH.PARAMS
+      INCLUDE INCLUDES OPEN.FILE.REGION.DETAIL
+      INCLUDE INCLUDES OPEN.FILE.BRAND.DETAIL
+
+      IF ERR NE '' THEN
+         DATA PROGRAM.NAME:" CANNOT OPEN FILES : ":ERR
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      W.GEN.TXT.LNE = ''
+      W.GEN.TXT.LNE = W.GEN.TXT.LNE : TCULDIM : "Lne" : SPACE(1)
+      W.GEN.TXT.LNE = W.GEN.TXT.LNE : "Quote" : SPACE(3)
+      W.GEN.TXT.LNE = W.GEN.TXT.LNE : "Customer Name" : SPACE(4)
+
+      INCLUDE INCLUDES MN.TERMWORK.COMMON
+
+      READ STAFF.CARD.PREFIX FROM SY.PARAMS.FV,"STAFF.CARD.PREFIX" ELSE STAFF.CARD.PREFIX = "97":@VM:"96"
+
+************
+* INCLUDES
+************
+
+      INCLUDE INCLUDES EQU.QUOTE.HEADER
+      INCLUDE INCLUDES EQU.QUOTE.LINE
+      INCLUDE INCLUDES EQU.QUOTE.XREF.SITE
+      INCLUDE INCLUDES EQU.QUOTE.XREF.PO
+      INCLUDE INCLUDES EQU.QUOTE.XREF.BRN
+      INCLUDE INCLUDES EQU.QUOTE.XREF.CUST
+      INCLUDE INCLUDES EQU.QUOTE.XREF.ESTR
+      INCLUDE INCLUDES EQU.QUOTE.XREF.REP
+      INCLUDE INCLUDES EQU.QUOTE.XREF.SUPP
+      INCLUDE INCLUDES EQU.QUOTE.XREF.SUPP.REF
+      INCLUDE INCLUDES EQU.QUOTE.XREF.PO.AGREEMENT
+      INCLUDE INCLUDES EQU.QUOTE.XREF.QCP.DIM
+      INCLUDE INCLUDES EQU.BRANCH.PARAMS.BRANCH.REC
+
+      DIM QTE.XREF.SUPP.REC(5)
+      DIM QTE.XREF.SUPP.REF.REC(5)
+      DIM QTE.XREF.PO.AGRM.REC(5)
+
+      INCLUDE INCLUDES EQU.SQ.CUST.PRODUCT.XREF.DIM
+      INCLUDE INCLUDES EQU.QUOTE.CUST.HISTORY
+      INCLUDE INCLUDES EQU.BRN.DETAIL.DIM
+      INCLUDE INCLUDES EQU.REGION.DETAIL
+      INCLUDE INCLUDES EQU.BRAND.DETAIL.DIM
+
+      INCLUDE INCLUDES EQU.POS.CUSTOMER.REC.EPOS
+      QTE.LIST.SITE = ''
+      INCLUDE INCLUDES EQU.TERMWORK.REC
+      DIM SITEX(3)
+      SITEX(1) = 11
+      SITEX(2) = 32
+      SITEX(3) = 53
+      TODAY = OCONV(DATE(),'D4/')
+      CONTROL = ''
+      FIELD.NO = 0
+      EXIT.FLAG = ''
+      END.OF.SCREEN = ''
+      ONE.ITEM = 0
+      PROGRAM.NAME = 'SQ.ACCESS'
+      YMIN = 7
+      PRINT.MARGIN = 0
+      OLD.Q.TYPE = ''
+
+      CLEARED.BY.RESELECT = FALSE
+
+      EXT.TODAY = OCONV(DATE(),'D4/')
+      DIM LAST.SITE.REF(3)
+      DIM SITE.REF(3)
+      MAT SITE.REF = ''
+      LINES.PER.PAGE = 14
+      ACTIVATE = "Y"
+      START.LINE = 1
+      START.LOC = 2
+      HEADER.COMPLETE = 0
+      RESORT = 0
+      TOTAL.PAGE = 0
+      LAST.PAGE = 0
+
+      INP.QCP = 0
+      SHOWROOM = ''
+      DISP.SHOWROOM = ''
+      QC.SHOWROOM = ''
+
+      IF NOT(QC.BEEN.IN.BEFORE) THEN
+         QC.QUOTE.NO = ""
+         QC.PAGE = ""
+         QC.CUSTOMER.NO = ""
+         QC.SITE.REF = ""
+         QC.ESTIMATOR = ""
+         QC.REP = ""
+         QC.SUPP.REF = ""
+         QC.SUPP.CODE = ""
+         QC.FROM.DATE = ""
+         QC.TO.DATE = ""
+         QC.PRODUCT = ""
+         QC.PROD.DESC = ""
+         QC.QCP = ""
+      END
+
+      QC.QTYPE = ""
+
+      RESP = ""
+
+      MODE = ""
+
+      INCLUDE INCLUDES BUILD.TOP.RIGHT
+
+      SCREEN.NAME = "$":PROGRAM.NAME
+      PARTS.SCREEN.NAME = "%":PROGRAM.NAME
+
+      READ SCREEN1 FROM SCREENS.FV,SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SCREEN ITEM ":SCREEN.NAME
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      READ SCREENS.1.PARTS FROM SCREENS.FV,PARTS.SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : " CANNOT READ SCREEN ITEM ":SCREEN.NAME
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      COMMON.SCREEN.NAME = "#":PROGRAM.NAME
+      READ SCREEN.1.COMMON FROM SCREENS.FV,COMMON.SCREEN.NAME ELSE
+         DATA PROGRAM.NAME : "CANNOT READ ":COMMON.SCREEN.NAME:" FROM SCREENS FILE"
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      SC.CURR = SCREEN.1.COMMON
+
+      GOSUB GET.Q.TYPE
+***   If the calling program is from SQFM Menu
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         MATREAD BRANCH.PARAMS.BRANCH.REC FROM BRANCH.PARAMS.FV,TRM.BRN.CODE THEN
+            GOSUB SHOWROOM.CHECK
+            IF BPB.QUOTE.CONVERSION.PROSPECT = 'Y' THEN
+               DISP.QCP = 'Y'
+            END ELSE
+               DISP.QCP = 'N'
+               SP7 = SPACE(7)
+               SCREEN1 := @(1,5):SP7
+            END
+         END ELSE
+            DISP.QCP = 'N'
+            SP7 = SPACE(7)
+            SCREEN1 := @(1,5):SP7
+         END
+***   If calling Program is from TEA Menu
+      END ELSE
+         DISP.QCP = 'N'
+         DISP.SHOWROOM = 'N'
+      END
+
+      IF TRM.AUTH.ID THEN
+         COST.LEVEL = 0
+         CALL BS.COST.ACCESS(TRM.AUTH.ID,COST.LEVEL,'','','','','','')
+      END ELSE
+         COST.LEVEL = 0
+      END
+
+      IF CALLING.PROGRAM<1,1> = 'BS.OE.CUSTOMER.DETAILS' THEN
+         CONVERT.OPTION = (CALLING.PROGRAM<1,2> # "NO CONVERT")
+         CALLING.PROGRAM = CALLING.PROGRAM<1,1>
+      END ELSE
+         CONVERT.OPTION = TRUE
+      END
+
+* If called from 'New' EPOS, then 'QUOTE.NO' will contain cust#
+      REQ.CUST = ""
+      IF CALLING.PROGRAM = 'BS.OE.CUSTOMER.DETAILS' THEN
+         REQ.CUST = QUOTE.NO
+         QUOTE.NO = ""
+      END
+
+      LOOP
+         QC.RESELECT = FALSE
+         IF QC.BEEN.IN.BEFORE THEN
+            GOSUB RETR.LIST.PREP
+            GOSUB DISPLAY.QUOTES
+            GOSUB MAIN.SELECTION
+*to pass quote back to SQ.HEADER.ENTRY
+            IF QC.BEEN.IN.BEFORE THEN    ; * ie  if the reselect option hasn't been taken
+               QUOTE.NO = BIG.LIST<1,1>
+            END
+         END ELSE
+            QC.BEEN.IN.BEFORE = 1
+            GOSUB MAIN.PROG
+         END
+      WHILE QC.RESELECT = TRUE
+
+      REPEAT
+
+************
+* PROG.END *
+************
+      CRT CURSOR.ON:
+      RETURN
+
+**********
+MAIN.PROG:
+**********
+
+      IF NOT(CLEARED.BY.RESELECT) THEN
+         CRT CURSOR.OFF:
+         CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+         IF QC.CLOSED.ENQ THEN
+            CRT.VAR = @(79,21):NORMAL ; CRT CRT.VAR
+            CRT.VAR = @(0,21):TCREV:"              < < <  C L O S E D   Q U O T E   E N Q U I R Y  > > > " ; CRT CRT.VAR
+         END
+      END
+      CLEARED.BY.RESELECT = FALSE
+
+      MATREAD TERMWORK.REC FROM TERMWORK.FV,PORT ELSE
+         DATA PROGRAM.NAME:" CANNOT READ ":PORT:" FROM TERMWORK FILE"
+         CHAIN "SY.FATAL.ERROR"
+      END
+
+      IF QC.CLOSED.ENQ THEN
+         READ.KEY = TRM.BRN.CODE:"|C"
+      END ELSE
+         READ.KEY = TRM.BRN.CODE
+      END
+
+      IF UNASSIGNED(OEPC.NATIONAL.SALES.ENTRY) THEN OEPC.NATIONAL.SALES.ENTRY = ""
+      IF UNASSIGNED(OEPC.SHARED.DIST.ENTRY) THEN OEPC.SHARED.DIST.ENTRY = ""
+
+      MATREAD QTE.XREF.BRN.REC FROM QUOTE.XREF.BRN.FV,READ.KEY THEN
+         IF REQ.CUST # '' THEN
+            MATREAD QTE.XREF.CUST.REC FROM QUOTE.XREF.CUST.FV,READ.KEY:"|":REQ.CUST THEN
+               MAT QTE.XREF.BRN.REC = MAT QTE.XREF.CUST.REC
+            END
+         END
+
+* If processing via 'Remote' then pre-process quotes to exclude those
+* NOT accessible
+         IF OEPC.NATIONAL.SALES.ENTRY OR OEPC.SHARED.DIST.ENTRY THEN
+            IF QTE.XREF.BRN.REC(1) = '' THEN
+               CLEARDATA
+               CALL ERR("THERE ARE NO QUOTES FOR THIS CUSTOMER RAISED BY YOUR BRANCH!","")
+               QC.RESELECT = FALSE
+               RETURN
+            END
+         END
+
+*** If the valid quote types is there Control will prompt for the Input
+*** in SQFM Menu
+         DISP.Q.TYPE = 'N'
+         IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+            IF NOT(POPUP.QUOTE.TYPES) THEN
+               GOSUB CLEAR.VALUES
+            END ELSE
+               IF DISP.SHOWROOM = 'N' THEN
+                  CALL TPCRT(43,5,SPACE(10),'','','','','','')
+               END
+               DISP.Q.TYPE = 'Y'
+            END
+         END
+
+         BIG.LIST = QTE.LIST.BRN
+         ORIG.LIST = QTE.LIST.BRN
+         SMALL.LIST = ''
+         SMALL.COUNT = 0
+         GOSUB CUT.LIST
+         LOOP UNTIL END.OF.SCREEN DO
+            IF HEADER.COMPLETE THEN RESORT = 1
+            BEGIN CASE
+               CASE CONTROL = '.' AND FIELD.NO = 1
+                  FIELD.NO = 0
+               CASE CONTROL = '/'
+                  IF FIELD.NO=1 THEN
+                     QC.BEEN.IN.BEFORE = ""
+                     FIELD.NO = 99
+                  END ELSE
+                     IF NOT(HEADER.COMPLETE) AND NOT(QC.RESELECT) THEN
+                        CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+*** When Valid Quote Type is not there, if / is given in any Field
+*** For clearing the Quote Type Field and Type Attribute
+                        IF POPUP.QUOTE.TYPES = '' THEN
+                           GOSUB CLEAR.VALUES
+                        END
+
+                        IF QC.CLOSED.ENQ THEN
+                           CRT.VAR = @(79,21):NORMAL ; CRT CRT.VAR
+                           CRT.VAR = @(0,21):TCREV:"              < < <  C L O S E D   Q U O T E   E N Q U I R Y  > > > " ; CRT CRT.VAR
+                        END
+                        FIELD.NO=1
+                     END ELSE
+*** Whether QCP is on or off the Control has to go to Line Selection
+
+                        FIELD.NO = 13
+                     END
+                  END
+               CASE CONTROL = '<'        ; * FIELD.NO = FIELD.NO - 1
+               CASE 1 ; FIELD.NO = FIELD.NO + 1
+            END CASE
+
+** the field cases each have BIG.LIST variable assignments to allow the
+** '<' function to work & refresh the index when it
+            LIST.BEFORE.QUOTE = BIG.LIST
+            BEGIN CASE
+               CASE FIELD.NO = 0
+
+                  MAT QTE.HDR.REC = ""
+                  END.OF.SCREEN = 1
+
+               CASE FIELD.NO = 1
+
+                  IF CONTROL = "<" AND NOT(QC.RESELECT) THEN
+                     BIG.LIST = LIST.BEFORE.QUOTE
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+
+                  GOSUB INPUT.QUOTE.NO
+                  QC.QUOTE.NO = QUOTE.NO
+                  LIST.BEFORE.CUST = BIG.LIST
+
+               CASE FIELD.NO = 2
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.CUST
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+
+                  GOSUB INPUT.CUST
+                  QC.CUSTOMER.NO = CUSTOMER.NO
+                  QC.CUST.NAME = PC.CUST.NAME
+                  QC.TCC.NO = TCC.NO
+                  LIST.BEFORE.SITE = BIG.LIST
+
+               CASE FIELD.NO = 3
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.SITE
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+
+                  GOSUB INPUT.SITE.REF
+                  QC.SITE.REF<1> = SITE.REF(1)
+                  QC.SITE.REF<2> = SITE.REF(2)
+                  QC.SITE.REF<3> = SITE.REF(3)
+                  LIST.BEFORE.EST.REP = BIG.LIST
+
+               CASE FIELD.NO = 4
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.EST.REP
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+                  GOSUB INPUT.EST.OR.REP
+                  QC.ESTIMATOR = ESTIMATOR
+                  QC.REP = REP
+
+                  LIST.BEFORE.PROD = BIG.LIST
+
+               CASE FIELD.NO = 5
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.PROD
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+
+                  IF CUSTOMER.NO # "" THEN
+                     GOSUB INPUT.PRODUCT
+                     QC.PRODUCT = PRODUCT
+                     QC.PROD.DESC = PROD.DESC
+                  END ELSE
+                     IF CONTROL = "<" THEN
+                        FIELD.NO -=1
+                     END
+                  END
+                  LIST.BEFORE.SUPP.REF = BIG.LIST
+
+               CASE FIELD.NO = 6
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.SUPP.REF
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+                  GOSUB INPUT.SUPP.REF
+                  QC.SUPP.REF = SUPP.REF
+                  LIST.BEFORE.SUPP.CODE = BIG.LIST
+
+               CASE FIELD.NO = 7
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.SUPP.CODE
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+                  GOSUB INPUT.SUPP.CODE
+                  QC.SUPP.CODE = SUPP.CODE
+                  LIST.BEFORE.FROM.DATE = BIG.LIST
+
+               CASE FIELD.NO = 8
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.FROM.DATE
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+                  GOSUB INPUT.FROM.DATE
+                  QC.FROM.DATE = FROM.DATE
+                  LIST.BEFORE.TO.DATE = BIG.LIST
+
+               CASE FIELD.NO = 9
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.TO.DATE
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+                  GOSUB INPUT.TO.DATE
+                  QC.TO.DATE = TO.DATE
+
+                  IF DISP.QCP = 'Y' THEN
+                     LIST.BEFORE.QCP = BIG.LIST
+                  END ELSE
+                     BEGIN CASE
+                        CASE DISP.Q.TYPE = 'Y'
+*** If QCP is OFF it has to go to Quote Type Field
+                           LIST.BEFORE.QTYPE = BIG.LIST
+                           FIELD.NO = FIELD.NO + 1
+                        CASE DISP.SHOWROOM = 'Y'
+                           LIST.BEFORE.SHOWROOM = BIG.LIST
+                           FIELD.NO = 11
+                        CASE 1
+                           FIELD.NO = 12
+                     END CASE
+                  END
+
+               CASE FIELD.NO = 10
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.QCP
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+
+                  GOSUB INPUT.QCP
+                  QC.QCP = QCP
+                  LIST.BEFORE.QTYPE = BIG.LIST
+
+*** If valid Quote Types is there Control should go to Quote Type Field
+               CASE FIELD.NO = 11 AND POPUP.QUOTE.TYPES # ""
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.QTYPE
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+                  GOSUB INPUT.Q.TYPE
+                  LIST.BEFORE.SHOWROOM = BIG.LIST
+                  QC.QTYPE = Q.TYPE
+                  IF QC.QTYPE # '' THEN
+                     QC.QTYPE.DESC = VALID.QUOTE.TYPES<1,Q.TYPE>
+                  END
+
+                  IF HAVE.I.GOT.A.SHOWROOM # 'Y' THEN
+                     IF CONTROL # "/" THEN
+                        GOSUB DISPLAY.QUOTES
+                        FIELD.NO = 12
+                     END ELSE
+                        FIELD.NO = 13
+                     END
+                  END
+
+               CASE FIELD.NO = 12        ; * SHOWROOM
+
+                  IF CONTROL = "<" THEN
+                     BIG.LIST = LIST.BEFORE.SHOWROOM
+                     SMALL.LIST = ""
+                     SMALL.COUNT = 0
+                     GOSUB CUT.LIST
+                  END
+                  GOSUB INPUT.SHOWROOM
+                  QC.SHOWROOM = SHOWROOM
+               CASE FIELD.NO = 13
+                  GOSUB MAIN.SELECTION
+
+               CASE FIELD.NO >13
+                  EXIT.FLAG = 1
+
+               CASE 1
+                  DATA PROGRAM.NAME:" UNABLE TO LOCATE FIELD.NO ":FIELD.NO
+                  CHAIN "SY.FATAL.ERROR"
+
+            END CASE
+
+            IF EXIT.FLAG = 1 THEN END.OF.SCREEN = 1
+         REPEAT
+         IF CONTROL # '/' AND QUOTE.NO = "" THEN
+            QUOTE.NO = BIG.LIST<1,1>
+         END
+      END ELSE
+         CALL ERR("THERE ARE NO QUOTES ON FILE FOR YOUR BRANCH","")
+      END
+
+      RETURN
+
+***************
+INPUT.QUOTE.NO:
+***************
+
+      VALID = 0
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter Quote No., Customers Order No. or PO Agreement'
+      END
+      LAST.QUOTE.NO = ""
+      LOOP UNTIL VALID DO
+         VALID=1
+         CRT CURSOR.ON:
+         CALL INP(11,1,QUOTE.NO,18,'L#18','','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CONTROL = "/"
+               BIG.LIST = ''
+               EXIT.FLAG = 1
+               QC.BEEN.IN.BEFORE = ""
+               QC.RESELECT = FALSE
+               RETURN
+
+            CASE CONTROL = "<"
+               RETURN
+            CASE CONTROL # ""
+               VALID = 0 ; QUOTE.NO = ''
+            CASE QUOTE.NO MATCHES "'Q'6N"
+               QTE.HDR.KEY = TRM.BRN.CODE:"|":QUOTE.NO
+               MATREAD QTE.HDR.REC FROM QUOTE.HEADER.FV,QTE.HDR.KEY THEN
+                  IF QC.CLOSED.ENQ THEN
+                     IF QH.STATUS = "C" THEN
+                        ONE.ITEM =1
+                        BIG.C = 1
+                        EXIT.FLAG = 1
+                        BIG.LIST = QUOTE.NO
+                     END ELSE
+                        CALL ERR('QUOTE IS NOT CLOSED','')
+                        VALID = 0
+                     END
+                  END ELSE
+                     IF QH.STATUS # 'C' THEN
+                        ONE.ITEM =1
+                        BIG.C = 1
+                        EXIT.FLAG = 1
+                        BIG.LIST = QUOTE.NO
+                     END ELSE
+                        CALL ERR('QUOTE IS CLOSED','')
+                        VALID = 0
+                     END
+                  END
+               END ELSE
+                  CALL ERR(QUOTE.NO:" IS NOT A VALID QUOTE NUMBER","")
+                  VALID = 0 ; QUOTE.NO = '' ; ONE.ITEM = 0
+               END
+
+            CASE QUOTE.NO = ""
+               VALID = 1
+
+            CASE 1
+               PO.AGRM = 0
+
+               IF QC.CLOSED.ENQ THEN
+                  QTE.XREF.PO.AGRM.KEY = TRM.BRN.CODE:"|":QUOTE.NO:"|C"
+               END ELSE
+                  QTE.XREF.PO.AGRM.KEY = TRM.BRN.CODE:"|":QUOTE.NO
+               END
+
+               MATREAD QTE.XREF.PO.AGRM.REC FROM QUOTE.XREF.PO.AGREEMENT.FV,QTE.XREF.PO.AGRM.KEY THEN
+                  PO.AGRM = 1
+               END ELSE
+                  IF QC.CLOSED.ENQ THEN
+                     QTE.XREF.PO.KEY = TRM.BRN.CODE:"|":QUOTE.NO:"|C"
+                  END ELSE
+                     QTE.XREF.PO.KEY = TRM.BRN.CODE:"|":QUOTE.NO
+                  END
+
+                  MATREAD QTE.XREF.PO.REC FROM QUOTE.XREF.PO.FV,QTE.XREF.PO.KEY ELSE
+                     CALL ERR(QUOTE.NO:" IS NOT A VALID CUSTOMER NUMBER OR PO AGREEMENT","")
+                     VALID = 0 ; QUOTE.NO = ''
+                  END
+               END
+         END CASE
+      REPEAT
+
+      IF QUOTE.NO = '' THEN QTE.LIST.PO = '' ; QTE.LIST.PO.AGRM = ''
+      IF LAST.QUOTE.NO # QUOTE.NO THEN SEARCH.INDEXES =1 ELSE SEARCH.INDEXES = 0
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+         CASE HEADER.COMPLETE AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+         CASE SEARCH.INDEXES
+            SMALL.LIST = ''
+            IF PO.AGRM THEN
+               BIG.LIST = QTE.LIST.PO.AGRM
+            END ELSE
+               BIG.LIST = QTE.LIST.PO
+            END
+            SMALL.COUNT = 0
+            GOSUB CUT.LIST
+      END CASE
+
+      RETURN
+
+***********
+INPUT.CUST:
+***********
+
+      VALID = 0
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter Customer Account Number,Name,Keyword,"CASH",Staff or Trade Cash Card No'
+      END
+      LAST.CUSTOMER.NO = ""
+
+      IF REQ.CUST # '' THEN
+         LAST.CUSTOMER.NO = REQ.CUST
+      END
+
+      TCC.NO = ''
+      LOOP UNTIL VALID DO
+         VALID = 1
+         TCC.NOT.PICKED = FALSE
+         PRINT.VAR = @(40,1):EOL ; PRINT PRINT.VAR:
+         CRT CURSOR.ON:
+         CALL INP(40,1,CUSTOMER.NO,20,'L#20','','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+         IF CONTROL = '/' THEN RETURN
+         IF CONTROL = "<" THEN
+            FIELD.NO -=1
+            RETURN
+         END
+         IF CUSTOMER.NO = '' AND CONTROL # '<' THEN
+            PC.CUST.NAME = ""
+            TCC.NO = ""
+            QC.PRODUCT = ""
+            QC.PROD.DESC = ""
+            PRODUCT = ""
+            PROD.DESC = ""
+
+            RETURN
+         END
+         REPLY = CUSTOMER.NO
+         CUST.NO = CUSTOMER.NO
+         CUST.NO.2 = CUSTOMER.NO
+         THIRE = ''
+         TOT = 0
+         POS.CUST.REC = ''
+
+         CALLING.PROG = 'QUOTES.SYSTEM'
+
+         IF CALLING.PROGRAM = "SQ.HEADER.ENTRY" OR CALLING.PROGRAM = "SQ.COPY.QUOTE" THEN
+            APPLICATION.CODE = 'CRD'
+         END ELSE
+            APPLICATION.CODE = 'INV'
+         END
+
+         RECALL.FLAG = 0
+         ROUTING = '1':VM:'2'
+         CUSTRET.ARRAY = ''
+         CUSTRET.LAST = ''
+         SEARCH.CALLED = 0
+
+         IF NOT(CUSTOMER.NO MATCHES VALID.ACCOUNT.MASK) AND CONTROL # '<' THEN
+            BEGIN CASE
+               CASE CUSTOMER.NO MATCHES '1A5N'
+                  TCC.NO = CUSTOMER.NO
+                  READ TEMP.CUST.XREF.REC FROM CUST.XREF.FV,TCC.NO THEN
+                     IF TCC.NO[1,1] = 'S' AND TCC.NO MATCHES '1A5N' THEN
+                        GOSUB SELECT.SHAREHOLDER   ; * shareholder TCCs
+                     END ELSE
+                        CUST.NO = TEMP.CUST.XREF.REC<2,1>    ; * everyone else
+                     END
+
+                     READV PC.CUST.NAME FROM CASH.CUSTOMER.FV,CUST.NO,1 ELSE PC.CUST.NAME = "UNKNOWN"
+
+                     CRT.VAR = @(40,1):CUST.NO:"/":TCC.NO:" ":PC.CUST.NAME 'L#25' ; CRT CRT.VAR
+                     VALID = 1
+                  END ELSE
+                     CALL ERR("NO CUSTOMER RECORDED FOR THIS TRADE CASH CARD","")
+                     TCC.NO = ''
+                     CUSTOMER.NO = ''
+                     VALID = 0
+                  END
+
+               CASE CUSTOMER.NO = 'P'
+                  TOKEN.ERR = ''
+                  CALL TLG.GET.VPC.TOKEN(TOKEN, '', TOKEN.ERR)
+                  IF TOKEN.ERR THEN
+                     CALL ERR(TOKEN.ERR,'')
+                     CUSTOMER.NO = ''
+                     VALID = 0
+                  END ELSE
+                     READV CUST.NO FROM PURCHASING.CARD.FV,TOKEN,3 THEN
+                        GOSUB SELECT.CARDHOLDER
+                     END ELSE
+                        CALL ERR('NO CUSTOMER RECORDED FOR THIS CASH CARD NUMBER','')
+                        CUSTOMER.NO = ''
+                        VALID = 0
+                     END
+                  END
+
+               CASE CUSTOMER.NO MATCHES '13N0N' AND NOT(INDEX(STAFF.CARD.PREFIX<1>,(CUSTOMER.NO[1,2]"R#2"),1))
+                  CALL ERR('ENTER "P" AND USE THE PED FOR PURCHASING CARD ENTRY','')
+                  CUSTOMER.NO = ''
+                  VALID = 0
+
+               CASE 1
+                  IF CUSTOMER.NO # "CASH" THEN
+                     IF CUSTOMER.NO MATCHES "13N0N" AND INDEX(STAFF.CARD.PREFIX<1>,(CUSTOMER.NO[1,2]"R#2"),1) THEN
+                        CORA = 1 ; ANS = "Y"
+                     END ELSE
+                        CORA = 0
+                     END
+                     LOOP UNTIL CORA DO
+                        CRT CURSOR.ON:
+                        CRT.VAR = @(0,22):EOL:@(0):"Is this an Account customer or TCC customer? (Y/N) " ; CRT CRT.VAR:
+                        INPUT ANS,1:_
+                        CRT CURSOR.OFF:
+                        IF ANS = "N" THEN
+                           VALID = 1
+                           CORA = 1
+                        END
+                        IF ANS = "Y" THEN CORA = 1
+                     REPEAT
+                     CRT.VAR = @(0,22):EOL ; CRT CRT.VAR:
+                  END
+                  IF CUSTOMER.NO = "CASH" THEN
+                     IF QC.CLOSED.ENQ THEN
+                        QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO:"|C"
+                     END ELSE
+                        QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO
+                     END
+                     MATREAD QTE.XREF.CUST.REC FROM QUOTE.XREF.CUST.FV,QTE.XREF.CUST.KEY THEN
+                     END ELSE
+                        CALL ERR("NO QUOTES FOR ANY CASH CUSTOMERS ON FILE","")
+                        VALID = 0
+                     END
+                  END ELSE
+                     IF ANS = "Y" THEN
+                        PRINT.VAR = @(0,3):EOS ; PRINT PRINT.VAR:
+                        CRT CURSOR.ON:
+                        RETR.CASH.FLAG = 'CASHACC'
+                        CALL CUSTOMER.RETRIEVAL(REPLY,CUST.NO,CUST.NO.2,THIRE,TOT,POS.CUST.REC,CALLING.PROG,APPLICATION.CODE,RECALL.FLAG,ROUTING,CUSTRET.ARRAY,CUSTRET.LAST,RETR.CASH.FLAG,'','')
+                        CRT CURSOR.OFF:
+                        IF REPLY = "/" THEN
+                           CONTROL = "<"
+                           FIELD.NO = 2
+                           CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+
+                           IF QC.CLOSED.ENQ THEN
+                              CRT.VAR = @(79,21):NORMAL ; CRT CRT.VAR
+
+                              CRT.VAR = @(0,21):TCREV:"              < < <  C L O S E D   Q U O T E   E N Q U I R Y  > > > " ; CRT CRT.VAR
+                           END
+                           CRT.VAR = @(11,1):QUOTE.NO"L#18" ; CRT CRT.VAR:
+                           CRT.VAR = @(40,1):CUSTOMER.NO"L#6" ; CRT CRT.VAR:
+                           RETURN
+                        END
+
+                        IF TCC.NO = '' THEN
+                           TCC.NO = CUST.NO<1,2>
+                           IF TCC.NO = '' THEN
+                              MATREAD POS.CUSTOMER.REC FROM CASH.CUSTOMER.FV,CUST.NO<1,1> THEN
+                                 KEYWD.COUNT = DCOUNT(PC.CUS.KYWRD,VM)
+                                 FOR X = 1 TO KEYWD.COUNT
+                                    IF PC.CUS.KYWRD<1,X> MATCHES '1A5N' THEN
+                                       CUST.FOUND = 1
+                                       PC.CR.ST.CD = PC.CR.ST.CD - 50
+                                       TCC.NO = PC.CUS.KYWRD<1,X>
+                                       X = KEYWD.COUNT
+                                    END
+                                 NEXT X
+                              END
+                           END
+                        END ELSE
+                           IF CUST.NO = '' THEN
+                              TCC.NO = ''
+                           END
+                        END
+
+                        CUSTOMER.NO = CUST.NO<1,1>
+                        SEARCH.CALLED = 1
+                     END ELSE
+                        CUSTOMER.NO = ICONV(CUSTOMER.NO, 'UMCB' )
+                        IF QC.CLOSED.ENQ THEN
+                           QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO:"|C"
+                        END ELSE
+                           QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO
+                        END
+                        MATREAD QTE.XREF.CUST.REC FROM QUOTE.XREF.CUST.FV,QTE.XREF.CUST.KEY ELSE
+                           CALL ERR("NO QUOTES FOR THIS CASH CUSTOMER ON FILE","")
+                           VALID = 0
+                           CUSTOMER.NO = ''
+                        END
+                     END
+                  END
+            END CASE
+         END
+
+         IF VALID THEN
+            IF CUST.NO<1,1> MATCHES VALID.ACCOUNT.MASK THEN
+               VALID=0
+               CUSTOMER.NO = CUST.NO<1,1>
+               IF SEARCH.CALLED THEN
+                  CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+
+                  IF QC.CLOSED.ENQ THEN
+                     CRT.VAR = @(79,21):NORMAL ; CRT CRT.VAR
+                     CRT.VAR = @(0,21):TCREV:"              < < <  C L O S E D   Q U O T E   E N Q U I R Y  > > > " ; CRT CRT.VAR
+                  END
+                  CRT.VAR = @(11,1):QUOTE.NO"L#18" ; CRT CRT.VAR:
+                  CRT.VAR = @(40,1):CUSTOMER.NO"L#6" ; CRT CRT.VAR:
+               END
+               CUST.FOUND = ''
+               MATREAD POS.CUSTOMER.REC FROM POS.CUSTOMER.FV,CUSTOMER.NO THEN
+                  CUST.FOUND = 1
+               END ELSE
+                  MATREAD POS.CUSTOMER.REC FROM CASH.CUSTOMER.FV,CUSTOMER.NO THEN
+                     CUST.FOUND = 1
+                     PC.CR.ST.CD = PC.CR.ST.CD - 50
+                     IF TCC.NO = '' THEN
+                        KEYWD.COUNT = DCOUNT(PC.CUS.KYWRD,VM)
+                        NO.KEYWD = 0
+                        FOR X = 1 TO KEYWD.COUNT
+                           IF PC.CUS.KYWRD<1,X> MATCHES '1A5N' THEN
+                              NO.KEYWD += 1
+                           END
+                        NEXT X
+                        IF NO.KEYWD > 1 THEN
+                           CALL CM.GET.TCC.SUB(CTL,CUSTOMER.NO,TCC.NO)
+                           IF TCC.NO = '' THEN
+                              CUST.FOUND = 0
+                              TCC.NOT.PICKED = TRUE
+                           END
+                           CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+                        END ELSE
+                           TCC.NO = PC.CUS.KYWRD<1,1>
+                        END
+                     END
+                  END ELSE
+                     CALL ERR('CANNOT FIND CUSTOMER ON FILE','')
+                  END
+               END
+               IF CUST.FOUND = 1 THEN
+                  IF TCC.NO = '' OR LEN(TCC.NO) GE 13 THEN
+                     CRT.VAR = @(40,1):CUSTOMER.NO:" ":PC.CUST.NAME 'L#30' ; CRT CRT.VAR
+                  END ELSE
+                     CRT.VAR = @(40,1):CUSTOMER.NO:"/":TCC.NO:" ":PC.CUST.NAME 'L#25' ; CRT CRT.VAR
+                  END
+
+                  VALID = 1
+                  IF QC.CLOSED.ENQ THEN
+                     QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO:"|C"
+                  END ELSE
+                     QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO
+                  END
+                  MATREAD QTE.XREF.CUST.REC FROM QUOTE.XREF.CUST.FV,QTE.XREF.CUST.KEY ELSE
+                     CALL ERR("NO QUOTES FOR THIS CUSTOMER ON FILE","")
+                     VALID = 0
+                     CUSTOMER.NO = ''
+                  END
+               END
+            END ELSE
+               IF TCC.NOT.PICKED = FALSE THEN
+                  IF NOT(VALID) THEN
+                     CALL ERR('CUSTOMER NOT ON FILE',"") ; VALID=0
+                     CUSTOMER.NO = ''
+                  END
+               END ELSE
+                  CALL ERR('NO TRADE CASH CARD NUMBER SELECTED',"")
+               END
+            END
+         END
+      REPEAT
+
+      IF LAST.CUSTOMER.NO # CUSTOMER.NO THEN
+         SEARCH.INDEXES =1
+         IF QC.CLOSED.ENQ THEN
+            QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO:"|C"
+         END ELSE
+            QTE.XREF.CUST.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO
+         END
+         MATREAD QTE.XREF.CUST.REC FROM QUOTE.XREF.CUST.FV,QTE.XREF.CUST.KEY ELSE
+            CALL ERR("NO QUOTES FOR THIS CUSTOMER ON FILE","")
+            VALID = 0
+         END
+      END ELSE
+         SEARCH.INDEXES = 0
+      END
+
+      IF CUSTOMER.NO = '' THEN QTE.LIST.CUST = ''
+
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+         CASE SEARCH.INDEXES
+            NEW.LIST = QTE.LIST.CUST
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            NEW.C = DCOUNT(NEW.LIST<1>,VM)
+            IF BIG.C = 0 THEN
+               SMALL.COUNT = 1
+               SMALL.LIST = BIG.LIST
+               BIG.LIST = NEW.LIST
+            END ELSE
+               IF BIG.C < NEW.C THEN
+                  SMALL.COUNT = BIG.C
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END ELSE
+                  SMALL.COUNT = NEW.C
+                  SMALL.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END
+            END
+
+            GOSUB CUT.LIST
+      END CASE
+
+      RETURN
+
+***************
+INPUT.SITE.REF:
+***************
+      GOOD.SITE.REF = 0
+      LOOP UNTIL GOOD.SITE.REF DO
+         VALID = 0
+         MAT LAST.SITE.REF = ''
+
+         FOR II = 1 TO 3
+            VALID = 0
+            LOOP UNTIL VALID DO
+               IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+                  HLP = 'Enter 1st word (or House No. and Street Name) for ref part ':II
+               END
+
+               VALID=1
+               CRT CURSOR.ON:
+               CALL INP(SITEX(II),2,SITE.REF(II),19,'L#19','','',0,0,0,CONTROL,HLP,'')
+               CRT CURSOR.OFF:
+               BEGIN CASE
+                  CASE CONTROL = "/"
+                     RETURN
+
+                  CASE CONTROL = "<"
+                     IF II > 1 THEN
+                        II = II - 1
+                     END ELSE
+                        FIELD.NO -=1
+                     END
+                     RETURN
+
+                  CASE CONTROL = "."
+                     II = 3
+                     VALID = 1
+                  CASE CONTROL # ""
+                     VALID = 0 ; SITE.REF(II) = ''
+                  CASE SITE.REF(II) = ''
+                     VALID = 1
+               END CASE
+            REPEAT
+         NEXT II
+         SEARCH.INDEXES = 0
+         XREFS = ''
+         ELEMENTS = 0
+         FOR II=1 TO 3
+            SITE.REF(II) = ICONV(SITE.REF(II), 'UMCB' )
+            IF LAST.SITE.REF(II) # SITE.REF(II) THEN SEARCH.INDEXES = 1
+            IF SITE.REF(II) # "" THEN
+               LOCATE SITE.REF(II) IN XREFS BY 'AL' SETTING POS ELSE
+                  INS SITE.REF(II) BEFORE XREFS<POS>
+                  ELEMENTS = ELEMENTS + 1
+               END
+            END
+         NEXT II
+         MAT QTE.XREF.SITE.REC = ''
+         FOR II = 1 TO ELEMENTS
+            IF II = 1 THEN
+               QTE.XREF.SITE.KEY = TRM.BRN.CODE:"|": TRIM(XREFS<II>," ","A")[1,4]
+            END ELSE
+               QTE.XREF.SITE.KEY = QTE.XREF.SITE.KEY : "|" : TRIM(XREFS<II>," ","A")[1,4]
+            END
+         NEXT II
+         GOOD.SITE.REF = 1
+         IF XREFS # '' THEN
+            IF QC.CLOSED.ENQ THEN
+               READ.QTE.XREF.SITE.KEY = QTE.XREF.SITE.KEY:"|C"
+            END ELSE
+               READ.QTE.XREF.SITE.KEY = QTE.XREF.SITE.KEY
+            END
+            MATREAD QTE.XREF.SITE.REC FROM QUOTE.XREF.SITE.FV,READ.QTE.XREF.SITE.KEY ELSE
+               GOOD.SITE.REF = 0
+               CALL ERR("SITE REFERENCE NOT ON FILE","")
+            END
+         END
+      REPEAT
+      SEARCH.INDEXES = 0
+      IF LAST.SITE.REF(1) # SITE.REF(1) THEN SEARCH.INDEXES =1
+      IF LAST.SITE.REF(2) # SITE.REF(2) THEN SEARCH.INDEXES =1
+      IF LAST.SITE.REF(3) # SITE.REF(3) THEN SEARCH.INDEXES =1
+      IF SITE.REF(1) = '' AND SITE.REF(2) = '' AND SITE.REF(3) = '' THEN QTE.LIST.SITE = ''
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+         CASE SEARCH.INDEXES
+            NEW.LIST = QTE.LIST.SITE
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            NEW.C = DCOUNT(NEW.LIST<1>,VM)
+            IF BIG.C = 0 THEN
+               SMALL.COUNT = 1
+               SMALL.LIST = BIG.LIST
+               BIG.LIST = NEW.LIST
+            END ELSE
+               IF BIG.C < NEW.C THEN
+                  SMALL.COUNT = BIG.C
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END ELSE
+                  SMALL.COUNT = NEW.C
+                  SMALL.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END
+            END
+
+            GOSUB CUT.LIST
+      END CASE
+      RETURN
+
+*****************
+INPUT.EST.OR.REP:
+*****************
+
+      VALID = 0
+      LAST.REP = ''
+      LAST.ESTIMATOR = ''
+      REP = ""
+      ESTIMATOR = ""
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter Estimator Id OR Rep Code'
+      END
+
+      LOOP UNTIL VALID DO
+         VALID=1
+         CRT CURSOR.ON:
+         CALL INP(11,3,EST.OR.REP,6,'L#6','','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CONTROL = "/"
+               RETURN
+            CASE CONTROL = "<"
+               FIELD.NO -=1
+               RETURN
+            CASE CONTROL # ""
+               VALID = 0 ; EST.OR.REP = ""
+            CASE EST.OR.REP = ""
+               ESTIMATOR = ""
+               REP = ""
+               VALID = 1
+            CASE 1
+               IF EST.OR.REP MATCHES '0N' THEN
+                  GOSUB INPUT.REP
+               END ELSE
+                  GOSUB INPUT.ESTIMATOR
+               END
+         END CASE
+      REPEAT
+      RETURN
+
+****************
+INPUT.ESTIMATOR:
+****************
+
+      ESTIMATOR = EST.OR.REP
+
+      IF QC.CLOSED.ENQ THEN
+         QTE.XREF.ESTR.KEY = TRM.BRN.CODE :"|":ESTIMATOR:"|C"
+      END ELSE
+         QTE.XREF.ESTR.KEY = TRM.BRN.CODE :"|":ESTIMATOR
+      END
+      MATREAD QTE.XREF.ESTR.REC FROM QUOTE.XREF.ESTR.FV,QTE.XREF.ESTR.KEY ELSE
+         CALL ERR(ESTIMATOR:" IS NOT A VALID ESTIMATOR ID","")
+         VALID = 0 ; ESTIMATOR = ''
+      END
+
+      IF ESTIMATOR = '' THEN QTE.LIST.ESTR = ''
+      IF LAST.ESTIMATOR # ESTIMATOR THEN SEARCH.INDEXES =1 ELSE SEARCH.INDEXES = 0
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+
+         CASE SEARCH.INDEXES AND BIG.LIST = ORIG.LIST
+            BIG.LIST = QTE.LIST.ESTR
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+
+         CASE SEARCH.INDEXES
+            NEW.LIST = QTE.LIST.ESTR
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            NEW.C = DCOUNT(NEW.LIST<1>,VM)
+
+            IF BIG.C = 0 THEN
+               SMALL.COUNT = 1
+               SMALL.LIST = BIG.LIST
+               BIG.LIST = NEW.LIST
+            END ELSE
+               IF BIG.C < NEW.C THEN
+                  SMALL.COUNT = BIG.C
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END ELSE
+                  SMALL.COUNT = NEW.C
+                  SMALL.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END
+            END
+            GOSUB CUT.LIST
+      END CASE
+      BIG.C = DCOUNT(BIG.LIST<1>,VM)
+
+      RETURN
+
+**********
+INPUT.REP:
+**********
+
+      REP = EST.OR.REP
+
+      IF QC.CLOSED.ENQ THEN
+         QTE.XREF.REP.KEY = TRM.BRN.CODE :"|":REP:"|C"
+      END ELSE
+         QTE.XREF.REP.KEY = TRM.BRN.CODE :"|":REP
+      END
+      MATREAD QTE.XREF.REP.REC FROM QUOTE.XREF.REP.FV,QTE.XREF.REP.KEY ELSE
+         CALL ERR("THERE ARE NO QUOTES ON FILE FOR REP ":REP,"")
+         VALID = 0 ; REP = ''
+      END
+
+      IF REP = '' THEN QTE.LIST.REP = ''
+      IF LAST.REP # REP THEN SEARCH.INDEXES =1 ELSE SEARCH.INDEXES = 0
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+         CASE SEARCH.INDEXES AND BIG.LIST = ORIG.LIST
+            BIG.LIST = QTE.LIST.REP
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+         CASE SEARCH.INDEXES
+            NEW.LIST = QTE.LIST.REP
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            NEW.C = DCOUNT(NEW.LIST<1>,VM)
+            IF BIG.C = 0 THEN
+               SMALL.COUNT = 1
+               SMALL.LIST = BIG.LIST
+               BIG.LIST = NEW.LIST
+            END ELSE
+               IF BIG.C < NEW.C THEN
+                  SMALL.COUNT = BIG.C
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END ELSE
+                  SMALL.COUNT = NEW.C
+                  SMALL.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END
+            END
+            GOSUB CUT.LIST
+      END CASE
+
+      RETURN
+
+**************
+INPUT.PRODUCT:
+**************
+
+      VALID = 0
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter product code/desc that you wish to search from'
+      END
+
+      LAST.PRODUCT = ""
+
+      LOOP UNTIL VALID DO
+         VALID=1
+         PROD.DESC = ""
+         CRT.VAR = @(29,3):EOL ; CRT CRT.VAR:
+         CRT CURSOR.ON:
+         CALL INP(29,3,PRODUCT,40,'L#40','','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+
+         BEGIN CASE
+            CASE CONTROL = "/"
+               RETURN
+            CASE CONTROL = "<"
+               FIELD.NO -=1
+               RETURN
+            CASE CONTROL # ""
+               VALID = 0 ; PRODUCT = ''
+            CASE PRODUCT = ""
+               VALID = 1
+            CASE 1
+               VALID = 1
+               IF NOT(PRODUCT MATCHES VALID.PRODUCT.MASK) THEN
+                  GOSUB CALL.PR.SET.OF.DRIVER
+                  BEGIN CASE
+                     CASE PR.RETURN.CODE NE "" AND PR.RETURN.LEVEL = 5
+                        PRODUCT = PR.RETURN.CODE
+
+                     CASE 1
+                        VALID = 0
+                  END CASE
+               END
+
+               IF PRODUCT MATCHES VALID.PRODUCT.MASK THEN
+                  READ PROD FROM PF.PRODUCT.MASTER.FV, PRODUCT THEN
+                     PROD.DESC = PROD(1)
+                     IF QC.CLOSED.ENQ THEN
+                        SQ.CUST.PRODUCT.XREF.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO:"|":PRODUCT:"|C"
+                     END ELSE
+                        SQ.CUST.PRODUCT.XREF.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO:"|":PRODUCT
+                        SQ.CUST.PRODUCT.XREF.KEY = TRM.BRN.CODE:"|":CUSTOMER.NO:"|":PRODUCT
+                     END
+                     MATREAD SQ.CUST.PRODUCT.XREF.REC FROM SQ.CUST.PRODUCT.XREF.FV, SQ.CUST.PRODUCT.XREF.KEY ELSE
+                        CALL ERR("CANNOT FIND PRODUCT ":PRODUCT:" ON ANY QUOTE FOR THIS CUSTOMER","")
+                        VALID = 0 ; PRODUCT = ''
+                     END
+                  END ELSE
+                     CALL ERR("THIS IS NOT A VALID PRODUCT CODE","")
+                     VALID = 0
+                  END
+               END
+         END CASE
+      REPEAT
+
+      IF PROD.DESC # "" THEN
+         CRT.VAR = @(29,3):PRODUCT'L#8':" ":PROD.DESC'L#39' ; CRT CRT.VAR
+      END
+      IF PRODUCT = '' THEN SQ.CPX.QUOTE = ''
+
+      IF LAST.PRODUCT # PRODUCT THEN SEARCH.INDEXES =1 ELSE SEARCH.INDEXES = 0
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+         CASE SEARCH.INDEXES AND BIG.LIST = ORIG.LIST
+            BIG.LIST = SQ.CPX.QUOTE
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+
+         CASE SEARCH.INDEXES
+            NEW.LIST = SQ.CPX.QUOTE
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            NEW.C = DCOUNT(NEW.LIST<1>,VM)
+            IF BIG.C = 0 THEN
+               SMALL.COUNT = 1
+               SMALL.LIST = BIG.LIST
+               BIG.LIST = NEW.LIST
+            END ELSE
+               IF BIG.C < NEW.C THEN
+                  SMALL.COUNT = BIG.C
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END ELSE
+                  SMALL.COUNT = NEW.C
+                  SMALL.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END
+            END
+
+            GOSUB CUT.LIST
+      END CASE
+
+      RETURN
+
+***************
+INPUT.SUPP.REF:
+***************
+
+      VALID = 0
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter supplier reference no.'
+      END
+
+      LAST.SUPP.REF = ''
+      LOOP UNTIL VALID DO
+         VALID=1
+         CRT CURSOR.ON:
+         CALL INP(11,4,SUPP.REF,22,'L#22','','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+
+         BEGIN CASE
+            CASE CONTROL = "/"
+               RETURN
+            CASE CONTROL = "<"
+               FIELD.NO -=1
+               RETURN
+            CASE CONTROL # ""
+               VALID = 0
+            CASE SUPP.REF = ""
+               VALID = 1
+            CASE 1
+               IF QC.CLOSED.ENQ THEN
+                  QTE.XREF.SUPP.REF.KEY = TRM.BRN.CODE:"|":SUPP.REF:"|C"
+               END ELSE
+                  QTE.XREF.SUPP.REF.KEY = TRM.BRN.CODE:"|":SUPP.REF
+               END
+               MATREAD QTE.XREF.SUPP.REF.REC FROM QUOTE.XREF.SUPP.REF.FV,QTE.XREF.SUPP.REF.KEY ELSE
+                  CALL ERR("CANNOT FIND SUPPLIER REF ":SUPP.REF:" ON ANY QUOTE","")
+                  VALID = 0 ; SUPP.REF = ''
+               END
+         END CASE
+      REPEAT
+
+      IF SUPP.REF = "" THEN QTE.LIST.SUPP.REF = ""
+
+      IF LAST.SUPP.REF # SUPP.REF THEN SEARCH.INDEXES = 1 ELSE SEARCH.INDEXES = 0
+
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+         CASE SEARCH.INDEXES AND BIG.LIST = ORIG.LIST
+            BIG.LIST = QTE.LIST.SUPP.REF
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+         CASE SEARCH.INDEXES
+            NEW.LIST = QTE.LIST.SUPP.REF
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            NEW.C = DCOUNT(NEW.LIST<1>,VM)
+            IF BIG.C = 0 THEN
+               SMALL.COUNT = 1
+               SMALL.LIST = BIG.LIST
+               BIG.LIST = NEW.LIST
+            END ELSE
+               IF BIG.C < NEW.C THEN
+                  SMALL.COUNT = BIG.C
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END ELSE
+                  SMALL.COUNT = NEW.C
+                  SMALL.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END
+            END
+
+            GOSUB CUT.LIST
+      END CASE
+
+      RETURN
+
+****************
+INPUT.SUPP.CODE:
+****************
+
+      VALID = 0
+
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter supplier code, branch code or @ for supplier retrieval'
+      END
+
+      LAST.SUPP.CODE = ""
+      LOOP UNTIL VALID DO
+         VALID=1
+         CRT CURSOR.ON:
+         CALL INP(45,4,SUPP.CODE,5,'L#5','',SUPPLIER.PATTERN:@VM:'4N',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+
+         BEGIN CASE
+            CASE CONTROL = "/"
+               RETURN
+            CASE CONTROL = "<"
+               FIELD.NO -=1
+               RETURN
+            CASE CONTROL = "@"
+               CALL DSPLY.BOX(19,9,40,3,"Y",SY.PARAMS.FV,TERMWORK.FV)
+               CRT.VAR = @(20,10) : TCDIM : "Enter Keyword :" : NORMAL ; CRT CRT.VAR
+               KEYWORD.VALID = 0
+               KEYWORD = ''
+               LOOP UNTIL KEYWORD.VALID
+                  CRT CURSOR.ON:
+                  CALL INP(37,10,KEYWORD,20,'L#20','','',0,0,0,CTL,'Enter a keyword for a refined list','')
+                  CRT CURSOR.OFF:
+
+                  BEGIN CASE
+                     CASE CTL = "/"
+                        KEYWORD.VALID = 1
+                        FOR I = 1 TO 3
+                           CRT.VAR = @(0,8+I) : EOL ; CRT CRT.VAR
+                        NEXT I
+                        VALID = 0
+                     CASE 1
+                        MAT PL.SUPPLIER.REC = ""
+                        CALL PL.SUPPLIER.RETRIEVAL(7,12,KEYWORD,SUPPLIER,0,0,TRM.BRN.CODE,MAT PL.SUPPLIER.REC,SUCCESS,'',REDRAW,'','ALL','','','')
+                        IF SUCCESS THEN
+                           SUPP.CODE = SUPPLIER
+                           CRT.VAR = @(45,4) : SUPP.CODE ; CRT CRT.VAR
+                           KEYWORD.VALID = 1
+                           IF QC.CLOSED.ENQ THEN
+                              QTE.XREF.SUPP.KEY = TRM.BRN.CODE:"|":SUPP.CODE:"|C"
+                           END ELSE
+                              QTE.XREF.SUPP.KEY = TRM.BRN.CODE:"|":SUPP.CODE
+                           END
+                           MATREAD QTE.XREF.SUPP.REC FROM QUOTE.XREF.SUPP.FV,QTE.XREF.SUPP.KEY ELSE
+                              CALL ERR("CANNOT FIND SUPPLIER CODE ":SUPP.CODE:" ON ANY QUOTE","")
+                              VALID = 0 ; SUPP.CODE = ''
+                           END
+                        END ELSE
+                           KEYWORD.VALID = 1
+                           VALID = 0
+                           FOR I = 1 TO 3
+                              CRT.VAR = @(0,8+I) : EOL ; CRT CRT.VAR
+                           NEXT I
+                        END
+                        IF REDRAW THEN
+                           FOR I = 7 TO 20
+                              CRT.VAR = @(0,I) : EOL ; CRT CRT.VAR
+                           NEXT I
+                        END
+                  END CASE
+               REPEAT
+            CASE SUPP.CODE MATCHES SUPPLIER.PATTERN
+               MAT PL.SUPPLIER.REC = ""
+               CALL PL.SUPPLIER.RETRIEVAL(7,14,SUPP.CODE,SUPPLIER,0,0,TRM.BRN.CODE,MAT PL.SUPPLIER.REC,SUCCESS,'',REDRAW,'','ALL','','','')
+               IF SUCCESS THEN
+                  IF QC.CLOSED.ENQ THEN
+                     QTE.XREF.SUPP.KEY = TRM.BRN.CODE:"|":SUPP.CODE:"|C"
+                  END ELSE
+                     QTE.XREF.SUPP.KEY = TRM.BRN.CODE:"|":SUPP.CODE
+                  END
+                  MATREAD QTE.XREF.SUPP.REC FROM QUOTE.XREF.SUPP.FV,QTE.XREF.SUPP.KEY ELSE
+                     CALL ERR("CANNOT FIND SUPPLIER CODE ":SUPP.CODE:" ON ANY QUOTE","")
+                     VALID = 0 ; SUPP.CODE = ''
+                  END
+               END ELSE
+                  VALID = 0
+               END
+               IF REDRAW THEN
+                  FOR I = 7 TO 20
+                     CRT.VAR = @(0,I) : EOL ; CRT CRT.VAR
+                  NEXT I
+               END
+
+            CASE SUPP.CODE MATCHES '4N'
+               MATREAD BRN.DETAIL.REC FROM BRN.DETAIL.FV,SUPP.CODE THEN
+                  IF QC.CLOSED.ENQ THEN
+                     QTE.XREF.SUPP.KEY = TRM.BRN.CODE:"|":SUPP.CODE:"|C"
+                  END ELSE
+                     QTE.XREF.SUPP.KEY = TRM.BRN.CODE:"|":SUPP.CODE
+                  END
+                  MATREAD QTE.XREF.SUPP.REC FROM QUOTE.XREF.SUPP.FV,QTE.XREF.SUPP.KEY ELSE
+                     CALL ERR("CANNOT FIND BRANCH CODE ":SUPP.CODE:" ON ANY QUOTE","")
+                     VALID = 0 ; SUPP.CODE = ''
+                  END
+               END ELSE
+                  CALL ERR("BRANCH ":SUPP.CODE:" DOES NOT EXIST",'')
+                  SUPP.CODE = ''
+                  VALID = 0
+               END
+
+            CASE CONTROL # ""
+               VALID = 0
+            CASE SUPP.CODE = ""
+               VALID = 1
+            CASE 1
+         END CASE
+      REPEAT
+
+      IF SUPP.CODE = "" THEN QTE.LIST.SUPP = ""
+
+      IF LAST.SUPP.CODE # SUPP.CODE THEN SEARCH.INDEXES = 1 ELSE SEARCH.INDEXES = 0
+
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+         CASE SEARCH.INDEXES AND BIG.LIST = ORIG.LIST
+            BIG.LIST = QTE.LIST.SUPP
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+         CASE SEARCH.INDEXES
+            NEW.LIST = QTE.LIST.SUPP
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            NEW.C = DCOUNT(NEW.LIST<1>,VM)
+            IF BIG.C = 0 THEN
+               SMALL.COUNT = 1
+               SMALL.LIST = BIG.LIST
+               BIG.LIST = NEW.LIST
+            END ELSE
+               IF BIG.C < NEW.C THEN
+                  SMALL.COUNT = BIG.C
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END ELSE
+                  SMALL.COUNT = NEW.C
+                  SMALL.LIST = NEW.LIST
+                  NEW.LIST = ''
+               END
+            END
+
+            GOSUB CUT.LIST
+      END CASE
+
+      RETURN
+
+****************
+INPUT.FROM.DATE:
+****************
+
+      VALID = 0
+
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter date you wish to search from'
+      END
+
+      LAST.FROM.DATE = ''
+      LOOP UNTIL VALID DO
+         VALID=1
+         CRT CURSOR.ON:
+         CALL INP(57,4,FROM.DATE,8,'L#8','D2/','',0,0,0,CONTROL,HLP,'')
+
+         CRT CURSOR.OFF:
+
+         BEGIN CASE
+            CASE CONTROL = "/"
+               RETURN
+            CASE CONTROL = "<"
+               FIELD.NO -=1
+               RETURN
+            CASE CONTROL # ""
+               VALID = 0 ; FROM.DATE = ''
+            CASE FROM.DATE = ""
+               VALID = 1
+            CASE 1
+         END CASE
+      REPEAT
+      IF LAST.FROM.DATE # FROM.DATE THEN SEARCH.INDEXES =1 ELSE SEARCH.INDEXES = 0
+      BEGIN CASE
+         CASE RESORT AND SEARCH.INDEXES
+         CASE SEARCH.INDEXES
+      END CASE
+
+      RETURN
+
+**************
+INPUT.TO.DATE:
+**************
+
+      VALID = 0
+
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter date you wish to search to'
+      END
+
+      LOOP UNTIL VALID DO
+         VALID=1
+         CRT CURSOR.ON:
+         CALL INP(70,4,TO.DATE,8,'L#8','D2/','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CONTROL = "/"
+               RETURN
+            CASE CONTROL = "<"
+               FIELD.NO -=1
+               RETURN
+            CASE CONTROL # ""
+               VALID = 0 ; TO.DATE = ''
+            CASE TO.DATE = ""
+               VALID = 1
+            CASE 1
+         END CASE
+      REPEAT
+      IF FROM.DATE = '' AND TO.DATE = '' THEN
+      END ELSE
+         ITO.DATE = TO.DATE
+         IF FROM.DATE = '' THEN
+            IFROM.DATE = 0
+         END ELSE
+            IFROM.DATE = FROM.DATE - 1
+         END
+         IF ITO.DATE = '' THEN ITO.DATE = DATE()
+         IF IFROM.DATE = 0 AND ITO.DATE = DATE() THEN
+         END ELSE
+            SEARCH.INDEXES = 1
+
+            IF QC.CLOSED.ENQ THEN
+               BRN.READ.KEY = TRM.BRN.CODE:"|C"
+            END ELSE
+               BRN.READ.KEY = TRM.BRN.CODE
+            END
+
+            MATREAD QTE.XREF.BRN.REC FROM QUOTE.XREF.BRN.FV,BRN.READ.KEY ELSE
+               CALL ERR("THERE ARE NO QUOTES ON FILE FOR YOUR BRANCH","")
+               STOP
+            END
+            LOCATE IFROM.DATE IN QTE.DT.LIST.BRN<1> BY 'DR' SETTING EPOS ELSE NULL
+            LOCATE ITO.DATE IN QTE.DT.LIST.BRN<1> BY 'DR' SETTING SPOS ELSE NULL
+
+            NEW.LIST = ''
+
+            INSPOS = 1
+            FOR KKK = SPOS TO EPOS-1
+               NEW.LIST<1,INSPOS> = QTE.LIST.BRN<1,KKK>
+               INSPOS = INSPOS + 1
+            NEXT KKK
+         END
+         BEGIN CASE
+            CASE RESORT AND SEARCH.INDEXES
+               GOSUB SORT.AGAIN
+            CASE SEARCH.INDEXES
+               BIG.C = DCOUNT(BIG.LIST<1>,VM)
+               NEW.C = DCOUNT(NEW.LIST<1>,VM)
+               IF BIG.C = 0 THEN
+                  SMALL.COUNT = 1
+                  SMALL.LIST = BIG.LIST
+                  BIG.LIST = NEW.LIST
+               END ELSE
+                  IF BIG.C < NEW.C THEN
+                     SMALL.COUNT = BIG.C
+                     SMALL.LIST = BIG.LIST
+                     BIG.LIST = NEW.LIST
+                     NEW.LIST = ''
+                  END ELSE
+                     SMALL.COUNT = NEW.C
+                     SMALL.LIST = NEW.LIST
+                     NEW.LIST = ''
+                  END
+               END
+               GOSUB CUT.LIST
+         END CASE
+      END
+
+      IF DISP.QCP = 'N' AND POPUP.QUOTE.TYPES = "" THEN
+         IF DISP.SHOWROOM = 'Y' THEN
+            FIELD.NO = 11
+            LIST.BEFORE.SHOWROOM = BIG.LIST
+            RETURN
+         END ELSE
+            HEADER.COMPLETE = 1
+
+            GOSUB CALL.OFF.QUOTES
+
+            START.LINE = 1
+            HIGHER.RNG = BIG.C
+
+            GOSUB DISPLAY.QUOTES
+            FIELD.NO = 12
+         END
+      END
+
+      RETURN
+
+**************
+INPUT.QCP:
+**************
+      INP.QCP = 0
+      VALID = 0
+      LAST.QCP = ''
+      QTE.LIST.QCP = ''
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter the QCP you wish to search to - A,B,C or D'
+      END
+
+      ALLOWABLE = "A":VM:"B":VM:"C":VM:"D":VM:""
+      LOOP UNTIL VALID DO
+         VALID=1
+         CRT CURSOR.ON:
+         CALL INP(7,5,QCP,1,'','','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CONTROL = "/"
+               CRT.VAR = @(7,5):"""L#1" ; CRT CRT.VAR
+               RETURN
+            CASE CONTROL = "<"
+               FIELD.NO -=1
+               CRT.VAR = @(7,5):"""L#1" ; CRT CRT.VAR
+               RETURN
+            CASE CONTROL # ""
+               VALID = 0 ; QCP = ''
+            CASE 1
+               QCP = UPCASE(QCP)
+               LOCATE QCP IN ALLOWABLE<1> SETTING POS THEN
+                  INP.QCP = 1
+                  NEW.LIST = ''
+                  CALL TPCRT(7,5,QCP "L#1","","","","","","")
+                  IF LAST.QCP # QCP THEN SEARCH.INDEXES = 1 ELSE SEARCH.INDEXES = 0
+
+               END ELSE
+                  CALL ERR("Invalid QCP entry","")
+                  CALL ERR("Valid Options:A,B,C or D","")
+                  VALID = 0
+               END
+         END CASE
+      REPEAT
+      SMALL.LIST = ''
+      BEGIN CASE
+
+         CASE ONE.ITEM
+            RETURN
+
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+
+         CASE SEARCH.INDEXES AND BIG.LIST = ORIG.LIST
+            IF QCP # "" THEN
+               SELECT.LIST = RAISE(CHANGE(BIG.LIST,"Q",TRM.BRN.CODE:"|Q"))
+               IF QC.CLOSED.ENQ THEN
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QCP.IDX = "':TRM.BRN.CODE : "|" :QCP:'" AND WITH STATUS = "C"'
+               END ELSE
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QCP.IDX = "':TRM.BRN.CODE : "|" :QCP:'" AND WITH STATUS # "C"'
+               END
+               PERFORM SELECT.STMT PASSLIST SELECT.LIST RTNLIST SELECT.LIST CAPTURING SELECT.TXT
+               SELECT.LIST = CAPTURE.LIST(SELECT.LIST)
+               BIG.LIST = LOWER(CHANGE(SELECT.LIST,TRM.BRN.CODE:"|",""))
+               BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            END
+
+         CASE SEARCH.INDEXES
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+
+            IF QCP # "" THEN
+               SELECT.LIST = RAISE(CHANGE(BIG.LIST,"Q",TRM.BRN.CODE:"|Q"))
+               IF QC.CLOSED.ENQ THEN
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QCP.IDX = "':TRM.BRN.CODE : "|" :QCP:'" AND WITH STATUS = "C"'
+               END ELSE
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QCP.IDX = "':TRM.BRN.CODE : "|" :QCP:'" AND WITH STATUS # "C"'
+               END
+               PERFORM SELECT.STMT PASSLIST SELECT.LIST RTNLIST SELECT.LIST CAPTURING SELECT.TXT
+               SELECT.LIST = CAPTURE.LIST(SELECT.LIST)
+               BIG.LIST = LOWER(CHANGE(SELECT.LIST,TRM.BRN.CODE:"|",""))
+               BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            END
+
+      END CASE
+
+      IF DISP.Q.TYPE = 'N' THEN
+         IF HAVE.I.GOT.A.SHOWROOM # 'Y' THEN
+            CALL TPCRT(43,5,SPACE(10),'','','','','','')
+            HEADER.COMPLETE = 1
+            GOSUB CALL.OFF.QUOTES
+            START.LINE = 1
+            HIGHER.RNG = BIG.C
+
+            IF HIGHER.RNG = 0 THEN
+               CALL ERR("No quotes to display",'')
+            END ELSE
+               GOSUB DISPLAY.QUOTES
+            END
+
+            FIELD.NO = 12
+         END ELSE
+            FIELD.NO = 11
+
+         END
+      END
+
+      RETURN
+
+*********************************************************************************************
+**********************
+GET.VALID.QUOTE.TYPES:
+**********************
+**This Subroutine Reads the Quotes from SY.PARAMS
+
+      READV VALID.QUOTE.TYPES FROM SY.PARAMS.FV,'QUOTE.TYPE',1 THEN
+         NO.QUOTE.TYPES = DCOUNT(VALID.QUOTE.TYPES,@VM)
+         FOR CNT = 1 TO NO.QUOTE.TYPES
+            VALID.QUOTE.TYPES<1,CNT> = TRIM(VALID.QUOTE.TYPES<1,CNT>,' ','B')
+         NEXT CNT
+         NO.QUOTE.TYPES = DCOUNT(VALID.QUOTE.TYPES,@VM)
+      END ELSE
+         VALID.QUOTE.TYPES = ''
+         NO.QUOTE.TYPES = 0
+      END
+
+      RETURN
+**********************************************************************************
+*******************
+FILTER.OUT.INVALID:
+*******************
+** Filters an Invalid Quote Type
+
+      NO.POPUP.QUOTE.TYPES = DCOUNT(POPUP.QUOTE.TYPES<1>,@VM)
+*** If Quote Type that we are getting is less than 0 and if it is > quote Types
+*** that we are getting from SY.PARAMS, it deletes that Quote Type
+      FOR CNT = NO.POPUP.QUOTE.TYPES TO 1 STEP -1
+         IF POPUP.QUOTE.TYPES<1,CNT> > 0 AND POPUP.QUOTE.TYPES<1,CNT> <= NO.QUOTE.TYPES ELSE
+            DEL POPUP.QUOTE.TYPES<1,CNT>
+         END
+      NEXT CNT
+
+      RETURN
+
+****************************************************************************************
+***********
+GET.Q.TYPE:
+***********
+*** This subroutine gets an valid Quote type
+      POPUP.QUOTE.TYPES = ''
+      GOSUB GET.VALID.QUOTE.TYPES
+      MATREAD BRN.DETAIL.REC FROM BRN.DETAIL.FV,TRM.BRN.CODE THEN
+         POPUP.QUOTE.TYPES = BRN.QUOTE.TYPE
+         GOSUB FILTER.OUT.INVALID
+      END ELSE
+         MAT BRN.DETAIL.REC = ''
+      END
+
+      IF POPUP.QUOTE.TYPES = '' THEN
+         READV POPUP.QUOTE.TYPES FROM REGION.DETAIL.FV,BRN.REG.CODE,31 THEN
+            GOSUB FILTER.OUT.INVALID
+         END ELSE
+            POPUP.QUOTE.TYPES = ''
+         END
+      END
+
+      IF POPUP.QUOTE.TYPES = '' THEN
+         READV POPUP.QUOTE.TYPES FROM BRAND.DETAIL.FV,BRN.BRAND[2,1],29 THEN
+            GOSUB FILTER.OUT.INVALID
+         END ELSE
+            POPUP.QUOTE.TYPES = ''
+         END
+      END
+
+      DISPLAY.POPUP.BOX = ''
+      NO.POPUP.QUOTE.TYPES = DCOUNT(POPUP.QUOTE.TYPES<1>,@VM)
+      FOR CNT = 1 TO NO.POPUP.QUOTE.TYPES
+         IF VALID.QUOTE.TYPES<1,POPUP.QUOTE.TYPES<1,CNT>> # "" THEN
+            DISPLAY.POPUP.BOX<1,CNT> = VALID.QUOTE.TYPES<1,POPUP.QUOTE.TYPES<1,CNT>>:' (':POPUP.QUOTE.TYPES<1,CNT>:')'
+            POPUP.QUOTE.TYPES<1,CNT> = VALID.QUOTE.TYPES<1,POPUP.QUOTE.TYPES<1,CNT>>
+         END
+      NEXT CNT
+
+      RETURN
+
+*************************************************************************************
+**************
+INPUT.Q.TYPE:
+**************
+** This subroutine gets the Input for the Q-Type Field
+      VALID = FALSE
+      LAST.Q.TYPE = ""
+      Q.TYPE = ""
+      Q.TYPE = OLD.Q.TYPE
+** For TEA Screen control should not ask Input for the Quote Type Field
+      IF DISP.Q.TYPE = 'N' THEN
+         VALID = TRUE
+      END
+      IF CALLING.PROGRAM # 'BS.OE.CUSTOMER.DETAILS' THEN
+         HLP = 'Enter a quote type or @ to select from the list'
+      END
+      LOOP UNTIL VALID DO
+         OLD.Q.TYPE = Q.TYPE
+         CRT CURSOR.ON:
+         CALL INP(30,5,Q.TYPE,1,'L#1','','0N',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE CONTROL = "/"
+               RETURN
+            CASE CONTROL = "<"
+               IF DISP.QCP = 'Y' THEN
+                  FIELD.NO -=1
+               END ELSE
+                  FIELD.NO -=2
+               END
+               RETURN
+            CASE CONTROL = "@"
+               IF POPUP.QUOTE.TYPES # '' THEN
+                  ITEM = ''
+                  ITEM.POS = ''
+                  HDR = " Quote Types"
+                  BACKUP.SC = SC.CURR
+                  CALL DSPLY.LIST.NOFILE(25,9,3,32,DISPLAY.POPUP.BOX,ITEM,ITEM.POS,HDR,SY.PARAMS.FV,TERMWORK.FV,"")
+                  SC.CURR = BACKUP.SC
+                  VERSION = "CURR":AM:"2-22":AM:"0-79":AM:"Y"
+                  CALL TPREPAINT(VERSION,'','','')
+*** Locating the Quote Type from BRN/REGION/BRAND DETAIL File in SY.PARAMS
+                  IF ITEM.POS # "" THEN
+                     LOCATE POPUP.QUOTE.TYPES<1,ITEM.POS> IN VALID.QUOTE.TYPES<1> SETTING R.POS THEN
+                        Q.TYPE = R.POS
+                     END
+                     VALID = TRUE
+                     OLD.Q.TYPE = Q.TYPE
+                     CALL TPCRT(30,5,SPACE(8),'','','','','','')
+                     CALL TPCRT(30,5,Q.TYPE:SPACE(1):VALID.QUOTE.TYPES<1,Q.TYPE>[1,25],'','','','','','')
+                  END ELSE
+                     Q.TYPE = ''
+                     CALL TPCRT(30,5,SPACE(8),'','','','','','')
+                  END
+               END
+            CASE CONTROL NE NULL
+               VALID = 0 ; Q.TYPE = ''
+
+            CASE Q.TYPE MATCHES '0N' AND Q.TYPE > 0 AND Q.TYPE <= NO.QUOTE.TYPES
+               LOCATE VALID.QUOTE.TYPES<1,Q.TYPE> IN POPUP.QUOTE.TYPES<1> SETTING O.POS THEN
+                  VALID = TRUE
+                  CALL TPCRT(30,5,Q.TYPE:SPACE(1):VALID.QUOTE.TYPES<1,Q.TYPE>[1,25],'','','','','','')
+                  OLD.Q.TYPE = Q.TYPE
+               END ELSE
+                  CALL ERR("INVALID QUOTE TYPE","")
+                  Q.TYPE = OLD.Q.TYPE
+               END
+
+            CASE Q.TYPE = ""
+               Q.TYPE = ""
+               VALID = TRUE
+               OLD.Q.TYPE = Q.TYPE
+
+            CASE 1
+               CALL ERR("INVALID ENTRY","")
+               Q.TYPE = OLD.Q.TYPE
+         END CASE
+      REPEAT
+
+*** Setting the key for reading the QUOTE-XREF-QTYPE File
+
+      IF Q.TYPE # '' THEN
+         NEW.LIST = ''
+         IF LAST.Q.TYPE # Q.TYPE THEN SEARCH.INDEXES =1 ELSE SEARCH.INDEXES = 0
+      END
+
+*** Assigning the values to Big List and Small List
+
+      SMALL.LIST = ''
+      BEGIN CASE
+         CASE ONE.ITEM
+            RETURN
+
+         CASE RESORT AND SEARCH.INDEXES
+            GOSUB SORT.AGAIN
+
+         CASE SEARCH.INDEXES AND BIG.LIST = ORIG.LIST
+            IF Q.TYPE # "" THEN
+               SELECT.LIST = RAISE(CHANGE(BIG.LIST,"Q",TRM.BRN.CODE:"|Q"))
+               IF QC.CLOSED.ENQ THEN
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QUOTE.TYPE.IDX = "':TRM.BRN.CODE : "|" :Q.TYPE:'" AND WITH STATUS = "C"'
+               END ELSE
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QUOTE.TYPE.IDX = "':TRM.BRN.CODE : "|" :Q.TYPE:'" AND WITH STATUS # "C"'
+               END
+               PERFORM SELECT.STMT PASSLIST SELECT.LIST RTNLIST SELECT.LIST CAPTURING SELECT.TXT
+               SELECT.LIST = CAPTURE.LIST(SELECT.LIST)
+               BIG.LIST = LOWER(CHANGE(SELECT.LIST,TRM.BRN.CODE:"|",""))
+               BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            END
+
+         CASE SEARCH.INDEXES
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            IF Q.TYPE # "" THEN
+               SELECT.LIST = RAISE(CHANGE(BIG.LIST,"Q",TRM.BRN.CODE:"|Q"))
+               IF QC.CLOSED.ENQ THEN
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QUOTE.TYPE.IDX = "':TRM.BRN.CODE : "|" :Q.TYPE:'" AND WITH STATUS = "C"'
+               END ELSE
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH QUOTE.TYPE.IDX = "':TRM.BRN.CODE : "|" :Q.TYPE:'" AND WITH STATUS # "C"'
+               END
+               PERFORM SELECT.STMT PASSLIST SELECT.LIST RTNLIST SELECT.LIST CAPTURING SELECT.TXT
+               SELECT.LIST = CAPTURE.LIST(SELECT.LIST)
+               BIG.LIST = LOWER(CHANGE(SELECT.LIST,TRM.BRN.CODE:"|",""))
+               BIG.C = DCOUNT(BIG.LIST<1>,VM)
+            END
+      END CASE
+      BIG.C = DCOUNT(BIG.LIST<1>,VM)
+
+      GOSUB CALL.OFF.QUOTES
+
+      START.LINE = 1
+      HIGHER.RNG = BIG.C
+
+      IF HIGHER.RNG = 0 THEN
+         CALL ERR("No quotes to display",'')
+      END
+
+      RETURN
+
+**************************************************************************
+***************
+SHOWROOM.CHECK:
+***************
+      READV HAVE.I.GOT.A.SHOWROOM FROM BRN.DETAIL.FV, TRM.BRN.CODE, 119 ELSE HAVE.I.GOT.SHOWROOM = ""
+      IF HAVE.I.GOT.A.SHOWROOM = "Y" THEN
+         DISP.SHOWROOM = 'Y'
+      END ELSE
+         DISP.SHOWROOM = 'N'
+         SP10 = SPACE(10)
+         SCREEN1:= @(43,5):SP10
+      END
+
+      RETURN
+
+**************************************************************************
+***************
+INPUT.SHOWROOM:
+***************
+
+      SEL.SHOWROOM = FALSE
+      HLP = 'Enter Y for showroom quotes'
+
+      VALID = 0
+
+      LOOP UNTIL VALID DO
+         VALID = 1
+         CRT CURSOR.ON:
+
+         CALL INP(54,5,SHOWROOM,1,'L#1','','',0,0,0,CONTROL,HLP,'')
+         CRT CURSOR.OFF:
+         BEGIN CASE
+
+            CASE CONTROL = "/"
+               RETURN
+
+            CASE CONTROL = "<"
+               IF DISP.Q.TYPE = 'N' THEN
+                  IF DISP.QCP = 'N' THEN
+                     FIELD.NO -=3
+                  END ELSE
+                     FIELD.NO -=2
+                  END
+               END ELSE
+                  FIELD.NO -=1
+               END
+               RETURN
+
+            CASE CONTROL # ""
+               VALID = 0 ; SHOWROOM = ""
+
+            CASE SHOWROOM = ""
+               VALID = 1
+
+            CASE SHOWROOM = 'Y'
+               SELECT.LIST = RAISE(CHANGE(BIG.LIST,"Q",TRM.BRN.CODE:"|Q"))
+               IF QC.CLOSED.ENQ THEN
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH SHOWROOM = "Y" AND WITH STATUS = "C"'
+               END ELSE
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH SHOWROOM = "Y"'
+               END
+               SEL.SHOWROOM = TRUE
+               VALID = 1
+
+            CASE SHOWROOM = 'N'
+               SELECT.LIST = RAISE(CHANGE(BIG.LIST,"Q",TRM.BRN.CODE:"|Q"))
+               IF QC.CLOSED.ENQ THEN
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH SHOWROOM # "Y" AND WITH STATUS = "C"'
+               END ELSE
+                  SELECT.STMT = 'SELECT QUOTE-HEADER WITH SHOWROOM # "Y"'
+               END
+               SEL.SHOWROOM = TRUE
+               VALID = 1
+
+            CASE 1
+               CALL ERR ("INVALID ENTRY","")
+
+         END CASE
+
+         IF SEL.SHOWROOM THEN
+            PERFORM SELECT.STMT PASSLIST SELECT.LIST RTNLIST SELECT.LIST CAPTURING SELECT.TXT
+            SELECT.LIST = CAPTURE.LIST(SELECT.LIST)
+            BIG.LIST = LOWER(CHANGE(SELECT.LIST,TRM.BRN.CODE:"|",""))
+            BIG.C = DCOUNT(BIG.LIST<1>,VM)
+         END
+
+         HEADER.COMPLETE = 1
+         HIGHER.RNG = BIG.C
+         GOSUB DISPLAY.QUOTES
+         IF HIGHER.RNG = 0 THEN
+            CALL ERR("No quotes to display",'')
+         END
+
+      REPEAT
+      RETURN
+
+**************************************************************************
+*********
+CUT.LIST:
+*********
+
+      POS = 1
+      NEW.LIST = ''
+      IF BIG.LIST = ORIG.LIST AND SMALL.COUNT # 0 THEN
+         NEW.LIST = SMALL.LIST
+      END ELSE
+         IF SMALL.COUNT = 0 THEN
+            NEW.LIST = BIG.LIST
+         END ELSE
+            FOR II = 1 TO SMALL.COUNT
+               LOCATE SMALL.LIST<1,II> IN BIG.LIST<1> SETTING DUMMY THEN
+                  NEW.LIST<1,POS> = SMALL.LIST<1,II>
+                  POS = POS + 1
+               END
+            NEXT II
+
+         END
+      END
+      BIG.LIST = NEW.LIST
+      SMALL.LIST = ''
+      BIG.C = DCOUNT(BIG.LIST<1>,VM)
+
+      RETURN
+
+*************************************************************************************************
+************
+CLEAR.VALUES:
+*************
+      CALL TPCRT(18,5,SPACE(24),'','','','','','')
+      CALL TPCRT(47,6,SPACE(5),'','','','','','')
+
+      IF DISP.SHOWROOM = 'N' THEN
+         CALL TPCRT(43,5,SPACE(10),'','','','','','')
+      END
+
+      RETURN
+
+*************************************************************************************************
+***********
+SORT.AGAIN:
+***********
+
+      LISTINFO = ''
+
+      IF QTE.LIST.SITE # "" THEN
+         ITCNT = DCOUNT(QTE.LIST.SITE<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "SITE" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+      END
+      IF QTE.LIST.PO # "" THEN
+         ITCNT = DCOUNT(QTE.LIST.PO<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "PO" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+      END
+
+      IF QTE.LIST.CUST # "" THEN
+         ITCNT = DCOUNT(QTE.LIST.CUST<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "CUST" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+
+      END
+      IF QTE.LIST.ESTR # "" THEN
+         ITCNT = DCOUNT(QTE.LIST.ESTR<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "ESTR" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+      END
+      IF QTE.LIST.REP # "" THEN
+         ITCNT = DCOUNT(QTE.LIST.REP<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "REP" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+      END
+
+      IF QTE.LIST.SUPP.REF # "" THEN
+         ITCNT = DCOUNT(QTE.LIST.SUPP.REF<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "SUPP.REF" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+      END
+      IF QTE.LIST.SUPP # "" THEN
+         ITCNT = DCOUNT(QTE.LIST.SUPP<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "SUPP.CODE" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+      END
+
+      IF CUSTOMER.NO THEN
+         IF SQ.CPX.QUOTE # "" THEN
+            ITCNT = DCOUNT(SQ.CPX.QUOTE<1>,VM)
+            LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+            INS "PRODUCT" BEFORE LISTINFO<1,INSPOS>
+            INS ITCNT BEFORE LISTINFO<2,INSPOS>
+         END
+      END
+
+      IF INP.QCP THEN
+         ITCNT = DCOUNT(QTE.LIST.QCP<1>,VM)
+         LOCATE ITCNT IN LISTINFO<2> BY 'AR' SETTING INSPOS ELSE NULL
+         INS "QCP" BEFORE LISTINFO<1,INSPOS>
+         INS ITCNT BEFORE LISTINFO<2,INSPOS>
+      END
+
+      NO.LISTS = DCOUNT(LISTINFO<1>,VM)
+
+      ITM.CNT = DCOUNT(QTE.LIST.BRN<1>,VM)
+      IFROM.DATE = FROM.DATE - 1
+      IF FROM.DATE = '' THEN
+         START.POS = 1
+      END ELSE
+         LOCATE IFROM.DATE IN QTE.DT.LIST.BRN<1> BY 'DR' SETTING START.POS ELSE NULL
+      END
+      ITO.DATE = TO.DATE
+      IF TO.DATE = '' THEN
+         END.POS = ITM.CNT
+      END ELSE
+         LOCATE ITO.DATE IN QTE.DT.LIST.BRN<1> BY 'DR' SETTING END.POS ELSE NULL
+      END
+      IF START.POS = -1 THEN START.POS = ITM.CNT
+      IF END.POS = -1 THEN END.POS = ITM.CNT
+      INSPOS = 1
+      IF START.POS = 1 AND END.POS = ITM.CNT THEN
+         BIG.LIST = ORIG.LIST
+      END ELSE
+         FOR JJ = START.POS TO END.POS
+            BIG.LIST<INSPOS> = QTE.LIST.BRN<1,JJ>
+            INSPOS = INSPOS + 1
+         NEXT JJ
+      END
+      FOR JJ = 1 TO NO.LISTS
+         BEGIN CASE
+            CASE LISTINFO<1,JJ> = "SITE"
+               SMALL.LIST = QTE.LIST.SITE
+            CASE LISTINFO<1,JJ> = "PO"
+               SMALL.LIST = QTE.LIST.PO
+            CASE LISTINFO<1,JJ> = "CUST"
+               SMALL.LIST = QTE.LIST.CUST
+            CASE LISTINFO<1,JJ> = "ESTR"
+               SMALL.LIST = QTE.LIST.ESTR
+            CASE LISTINFO<1,JJ> = "REP"
+               SMALL.LIST = QTE.LIST.REP
+            CASE LISTINFO<1,JJ> = "SUPP.REF"
+               SMALL.LIST = QTE.LIST.SUPP.REF
+            CASE LISTINFO<1,JJ> = "SUPP.CODE"
+               SMALL.LIST = QTE.LIST.SUPP
+            CASE LISTINFO<1,JJ> = "PRODUCT"
+               SMALL.LIST = SQ.CPX.QUOTE
+            CASE LISTINFO<1,JJ> = "QCP"
+               SMALL.LIST = QTE.LIST.QCP
+
+         END CASE
+         INSPOS = 1
+         NEW.LIST = ''
+         SMALL.CNT = DCOUNT(SMALL.LIST<1>,VM)
+         FOR KK = 1 TO SMALL.CNT
+            LOCATE SMALL.LIST<1,KK> IN BIG.LIST<1> SETTING POS THEN
+               NEW.LIST<1,INSPOS> = SMALL.LIST<1,KK>
+               INSPOS = INSPOS + 1
+            END
+         NEXT KK
+         BIG.LIST = NEW.LIST
+         BIG.C = DCOUNT(BIG.LIST<1>,VM)
+         SMALL.LIST = ''
+      NEXT JJ
+      CONTROL = ''
+      FIELD.NO = 11
+      START.LINE = 1
+      HIGHER.RNG = BIG.C
+
+      GOSUB DISPLAY.QUOTES
+
+      RETURN
+
+***************
+MAIN.SELECTION:
+***************
+
+      IF QC.CLOSED.ENQ THEN
+      END ELSE
+         CRT.VAR = @(79,21): NORMAL :@(0,21): ULINE ; CRT CRT.VAR:
+      END
+
+      CTL.ALLOWED = "/"
+      CONTROL = ""
+
+      LOOP UNTIL CONTROL # "" DO
+         IF CALLING.PROGRAM = "BS.OE.CUSTOMER.DETAILS" THEN
+            IF CONVERT.OPTION THEN
+               SEL.WORDS ="Finish":VM:"Line":VM:"Convert":VM:"Toggle"
+               SEL.ABBRV = "F" :VM: "L":VM:"C" :VM: "T"
+               SEL.RTNS = "Finish":VM:"Line":VM:"Convert":VM:"Margin"
+               SEL.HELP = "Finish - return to previous screen"
+               SEL.HELP<1,2> = "Select a line to Reference"
+               SEL.HELP<1,3> = "Select a line to be Converted to an ORDER"
+               SEL.HELP<1,4> = "Toggle information shown"
+            END ELSE
+               SEL.WORDS ="Finish":VM:"Line":VM:"Toggle"
+               SEL.ABBRV = "F" :VM: "L":VM: "T"
+               SEL.RTNS = "Finish":VM:"Line":VM:"Margin"
+               SEL.HELP = "Finish - return to previous screen"
+               SEL.HELP<1,2> = "Select a line to Reference"
+               SEL.HELP<1,3> = "Toggle information shown"
+            END
+         END ELSE
+            SEL.WORDS ="Exit":VM:"Reselect":VM:"Line":VM:"Toggle"
+            SEL.ABBRV = "E" :VM: "R" :VM: "L" :VM: "T"
+            SEL.RTNS = "Exit":VM:"Reselect":VM:"Line":VM:"Margin"
+            SEL.HELP = "Exit"
+            SEL.HELP<1,2> = "Make new selection"
+            SEL.HELP<1,3> = "Pick a line"
+            SEL.HELP<1,4> = "Toggle information shown"
+         END
+
+         SEL.NUM.PROMPT = ""
+
+         LOWER.RNG = 1
+         HIGHER.RNG = DCOUNT(BIG.LIST<1>,VM)
+
+         LOCATE "Convert" IN SEL.RTNS<1> SETTING POS THEN
+            SEL.NUM.PROMPT<1,POS> = "Enter Line Number to be selected : "
+            SEL.NUM.PROMPT<2,POS> = "R#":LEN(HIGHER.RNG)
+            SEL.NUM.PROMPT<3,POS> = ""
+            SEL.NUM.PROMPT<4,POS> = "0N"
+            SEL.NUM.PROMPT<5,POS> = 0
+            SEL.NUM.PROMPT<6,POS> = 0
+            SEL.NUM.PROMPT<7,POS> = "Enter Line number in the range ":LOWER.RNG:" to ":HIGHER.RNG
+            SEL.NUM.PROMPT<8,POS> = LOWER.RNG:"*":HIGHER.RNG
+         END
+
+         LOCATE "Line" IN SEL.RTNS<1> SETTING POS ELSE NULL
+         SEL.NUM.PROMPT<1,POS> = "Enter Line Number to be selected : "
+         SEL.NUM.PROMPT<2,POS> = "R#":LEN(HIGHER.RNG)
+         SEL.NUM.PROMPT<3,POS> = ""
+         SEL.NUM.PROMPT<4,POS> = "0N"
+         SEL.NUM.PROMPT<5,POS> = 0
+         SEL.NUM.PROMPT<6,POS> = 0
+         SEL.NUM.PROMPT<7,POS> = "Enter Line number in the range ":LOWER.RNG:" to ":HIGHER.RNG
+         SEL.NUM.PROMPT<8,POS> = LOWER.RNG:"*":HIGHER.RNG
+
+         IF PAGE.NO < TOTAL.PAGE THEN
+            SEL.WORDS := VM:"Next"
+            SEL.ABBRV := VM: "N"
+            SEL.RTNS := VM:"Next"
+            SEL.HELP<1,-1> = "Go to next page"
+         END
+
+         IF PAGE.NO > 1 THEN
+            SEL.WORDS := VM:"Prev"
+            SEL.ABBRV := VM: "P"
+            SEL.RTNS := VM:"Prev"
+            SEL.HELP<1,-1> = "Go to previous page"
+         END
+
+         IF TOTAL.PAGE > 1 THEN
+            SEL.WORDS := VM:"Goto"
+            SEL.ABBRV := VM:"G"
+            SEL.RTNS := VM:"Goto"
+            SEL.HELP<1,-1> = "Go to a particular page"
+            LOCATE "Goto" IN SEL.RTNS<1> SETTING POS ELSE NULL
+            LOWER.RNG.G = 1
+            HIGHER.RNG.G = TOTAL.PAGE
+            SEL.NUM.PROMPT<1,POS> = "Enter page number to go to : "
+            SEL.NUM.PROMPT<2,POS> = "R#":LEN(HIGHER.RNG.G)
+            SEL.NUM.PROMPT<3,POS> = ""
+            SEL.NUM.PROMPT<4,POS> = "0N"
+            SEL.NUM.PROMPT<5,POS> = 0
+            SEL.NUM.PROMPT<6,POS> = 0
+            SEL.NUM.PROMPT<7,POS> = "Enter Line number in the range ":LOWER.RNG.G:" to ":HIGHER.RNG.G
+            SEL.NUM.PROMPT<8,POS> = LOWER.RNG.G:"*":HIGHER.RNG.G
+         END
+
+         IF CALLING.PROGRAM = "CUSTOMER.RETRIEVAL" OR CALLING.PROGRAM = "BS.ORDER.ADJUSTMENT" OR CALLING.PROGRAM = "BS.OE.CUSTOMER.DETAILS" THEN
+            SEL.WORDS := VM:"View"
+            SEL.ABBRV := VM:"V"
+            SEL.RTNS := VM:"View"
+            SEL.HELP<1,-1> = "View a quote in detail"
+            LOCATE "View" IN SEL.RTNS<1> SETTING POS ELSE NULL
+            LOWER.RNG = 1
+            HIGHER.RNG = DCOUNT(BIG.LIST<1>,VM)
+            SEL.NUM.PROMPT<1,POS> = "Enter Line Number to be viewed : "
+            SEL.NUM.PROMPT<2,POS> = "R#":LEN(HIGHER.RNG)
+            SEL.NUM.PROMPT<3,POS> = ""
+            SEL.NUM.PROMPT<4,POS> = "0N"
+            SEL.NUM.PROMPT<5,POS> = 0
+            SEL.NUM.PROMPT<6,POS> = 0
+            SEL.NUM.PROMPT<7,POS> = "Enter Line number in the range ":LOWER.RNG:" to ":HIGHER.RNG
+            SEL.NUM.PROMPT<8,POS> = LOWER.RNG:"*":HIGHER.RNG
+         END
+
+         SEL.WORDS := VM:"gUide"
+         SEL.ABBRV := VM: "U"
+         SEL.RTNS := VM:"GUIDE"
+         SEL.HELP<1,-1> = "Display distance selling guidance notes"
+         IF DISP.SHOWROOM = 'N' THEN
+            CALL TPCRT(43,5,SPACE(10),'','','','','','')
+         END
+
+         CRT CURSOR.ON:
+         CALL LINE.SELECTION(0,22,RESP,START.LOC,SEL.WORDS,SEL.ABBRV,SEL.RTNS,SEL.HELP,CHAR(222),CONTROL,"",CTL.ALLOWED,SEL.NUM.PROMPT,ACTIVATE,"","")
+         CRT CURSOR.OFF:
+         BEGIN CASE
+            CASE RESP = "Next"
+               OLD.START = START.LINE
+               START.LINE = START.LINE + LINES.PER.PAGE
+               IF START.LINE > HIGHER.RNG THEN
+                  START.LINE = START.LINE - LINES.PER.PAGE
+               END
+               IF START.LINE NE OLD.START THEN
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP = "Prev"
+               OLD.START = START.LINE
+               START.LINE = START.LINE - LINES.PER.PAGE
+               IF START.LINE < 1 THEN START.LINE = 1
+               IF START.LINE NE OLD.START THEN
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP<1,1> = "Line" OR RESP<1,1> = "Convert"
+               START.LINE = RESP<1,2>
+               SEL.QUOTE = BIG.LIST<1,START.LINE>
+               IGNORE.QUOTE = ""
+
+               IF CALLING.PROGRAM[1,3] # 'SQ.' THEN
+                  QTE.HDR.KEY = TRM.BRN.CODE:"|":BIG.LIST<1,START.LINE>
+                  MATREADU QTE.HDR.REC FROM QUOTE.HEADER.FV,QTE.HDR.KEY LOCKED
+                     CALL ERR('UNABLE TO OPEN QUOTE. IT IS BEING USED BY PORT ' : STATUS() : ' - PRESS RETURN','')
+                     IGNORE.QUOTE = TRUE
+                  END THEN
+                     HDR.STATUS = QH.STATUS
+                     IF HDR.STATUS MATCHES '"U"�"C"' THEN
+                        IF HDR.STATUS = "U" THEN
+                           IGNORE.USER = 'Y'
+                           BRAND.PRICING.METHOD = ""
+                           SET.GM.OUT = TRUE
+                           SHOW.AUTH.BOX = TRUE
+                           CALL BS.QUOTE.MARGIN.CHECK.TICKET(QTE.HDR.KEY,MAT QTE.HDR.REC,TICKET.NEEDS.AUTH,BRAND.PRICING.METHOD,IGNORE.USER,SET.GM.OUT,SHOW.AUTH.BOX,"")
+                           GOSUB DISPLAY.QUOTES
+
+                           MATREAD QTE.HDR.REC FROM QUOTE.HEADER.FV,QTE.HDR.KEY ELSE MAT QTE.HDR.REC = ''
+
+                           START.LINE = RESP<1,2>  ; * re-instate selected Quote
+                           IF NOT(TICKET.NEEDS.AUTH) THEN
+                              QH.STATUS = "A"
+                              MATWRITE QTE.HDR.REC ON QUOTE.HEADER.FV, QTE.HDR.KEY
+                           END ELSE
+                              CALL ERR("QUOTE SELECTED CANNOT BE USED, STATUS NOT AUTHORISED","")
+                              IGNORE.QUOTE = TRUE
+                           END
+                        END ELSE
+                           CALL ERR("QUOTE SELECTED CANNOT BE USED, STATUS CANCELLED","")
+                           IGNORE.QUOTE = TRUE
+                        END
+                     END
+                  END ELSE
+                     CALL ERR("CANNOT READ REQUIRED QUOTE HEADER!","")
+                     IGNORE.QUOTE = TRUE
+                  END
+
+                  RELEASE QUOTE.HEADER.FV, QTE.HDR.KEY
+               END
+
+               IF NOT(IGNORE.QUOTE) THEN
+                  QC.PAGE = PAGE.NO
+                  QC.BIG.C = BIG.C
+                  QC.BIG.LIST = BIG.LIST
+                  BIG.LIST = BIG.LIST<1,START.LINE>
+                  ONE.ITEM = 1
+                  EXIT.FLAG = 1
+                  CONTROL = 1
+                  QUOTE.NO = ''
+                  MODE = "LINE"
+
+                  IF RESP<1,1> = "Convert" THEN
+                     MODE = "CONVERT"
+                  END
+
+               END
+
+            CASE RESP<1,1> = "View"
+               START.LINE = RESP<1,2>
+               QC.PAGE = PAGE.NO
+               QC.BIG.C = BIG.C
+               QC.BIG.LIST = BIG.LIST
+               BIG.LIST = BIG.LIST<1,START.LINE>
+               ONE.ITEM = 1
+               EXIT.FLAG = 1
+               CONTROL = 1
+               QUOTE.NO = ''
+               MODE = "VIEW"
+
+            CASE RESP = "Exit" OR RESP = "Finish"
+               EXIT.FLAG = 1
+               QUOTE.NO = ""
+               BIG.LIST = ''
+               MAT QTE.HDR.REC = ""
+               CONTROL = 1
+               QC.RESELECT = FALSE
+               QC.BEEN.IN.BEFORE = ""
+               QC.BIG.C = ""
+               QC.BIG.LIST = ""
+               QC.PAGE = ""
+               QC.CUSTOMER.NO = ""
+               QC.CUST.NAME = ""
+               QC.TCC.NO = ""
+               QC.QUOTE.NO = ""
+               QC.SITE.REF = ""
+               QC.ESTIMATOR = ""
+               QC.REP = ""
+               QC.SUPP.REF = ""
+               QC.SUPP.CODE = ""
+               QC.FROM.DATE = ""
+               QC.TO.DATE = ""
+               QC.PRODUCT = ""
+               QC.PROD.DESC = ""
+               QC.QCP = ""
+               QC.QTYPE = ""
+
+            CASE RESP = "Reselect"
+               BIG.LIST = QTE.LIST.BRN
+               ORIG.LIST = QTE.LIST.BRN
+               SMALL.LIST = ''
+               SMALL.COUNT = 0
+               HEADER.COMPLETE = ''
+               RESORT = ''
+               SEARCH.INDEXES = ""
+               GOSUB CUT.LIST
+
+               IF QC.CLOSED.ENQ THEN
+                  CRT.VAR = @(79,21):NORMAL ; CRT CRT.VAR
+                  CRT.VAR = @(0,21):TCREV:"              < < <  C L O S E D   Q U O T E   E N Q U I R Y  > > > " ; CRT CRT.VAR
+               END
+
+               FIELD.NO = 1
+               CONTROL = "<"
+               QC.RESELECT = TRUE        ; * flag for reselect option
+               QUOTE.NO = QC.QUOTE.NO
+               CUSTOMER.NO = QC.CUSTOMER.NO
+               SITE.REF(1) = QC.SITE.REF<1>
+               SITE.REF(2) = QC.SITE.REF<2>
+               SITE.REF(3) = QC.SITE.REF<3>
+               IF QC.ESTIMATOR THEN
+                  EST.OR.REP = QC.ESTIMATOR
+               END ELSE
+                  EST.OR.REP = QC.REP
+               END
+               PRODUCT = QC.PRODUCT
+               SUPP.REF = QC.SUPP.REF
+               SUPP.CODE = QC.SUPP.CODE
+               FROM.DATE = QC.FROM.DATE
+               TO.DATE = QC.TO.DATE
+               QCP = QC.QCP
+               Q.TYPE = QC.QTYPE
+               SHOWROOM = QC.SHOWROOM
+               QC.BEEN.IN.BEFORE = ""
+               QC.BIG.C = ""
+               QC.BIG.LIST = ""
+               QC.QUOTE.NO = ""
+               QC.PAGE = ""
+               QC.CUSTOMER.NO = ""
+               QC.SITE.REF = ""
+               QC.ESTIMATOR = ""
+               QC.REP = ""
+               QC.SUPP.REF = ""
+               QC.SUPP.CODE = ""
+               QC.FROM.DATE = ""
+               QC.TO.DATE = ""
+               QC.PRODUCT = ""
+               QC.PROD.DESC = ""
+               QC.QCP = ""
+               QC.QTYPE = ""
+               QC.SHOWROOM = ""
+               CLEARED.BY.RESELECT = TRUE
+               CRT.VAR = @(11,1):""'L#18' ; CRT CRT.VAR
+               CRT.VAR = @(40,1):EOL ; CRT CRT.VAR:
+               CRT.VAR = @(11,2):""'L#20' ; CRT CRT.VAR
+               CRT.VAR = @(32,2):""'L#20' ; CRT CRT.VAR
+               CRT.VAR = @(53,2):""'L#20' ; CRT CRT.VAR
+               CRT.VAR = @(11,3):""'L#6' ; CRT CRT.VAR
+               CRT.VAR = @(29,3):""'L#48' ; CRT CRT.VAR
+               CRT.VAR = @(11,4):""'L#22' ; CRT CRT.VAR
+               CRT.VAR = @(45,4):""'L#5' ; CRT CRT.VAR
+               CRT.VAR = @(57,4):""'L#8' ; CRT CRT.VAR
+               CRT.VAR = @(70,4):""'L#8' ; CRT CRT.VAR
+               CRT.VAR = @(7,5):""'L#1' ; CRT CRT.VAR
+               CRT.VAR = @(30,5):""'L#13' ; CRT CRT.VAR
+               CRT.VAR = @(54,5):""'L#5' ; CRT CRT.VAR
+               CRT.VAR = @(69,5):""'L#3' ; CRT CRT.VAR
+               CRT.VAR = @(77,5):""'L#3' ; CRT CRT.VAR
+
+               FOR CLEAR.LINE = 7 TO 20
+                  CRT.VAR = @(0,CLEAR.LINE):EOL ; CRT CRT.VAR:
+               NEXT CLEAR.LINE
+
+            CASE RESP = "Margin"
+               BEGIN CASE
+                  CASE PRINT.MARGIN = 0
+                     PRINT.MARGIN = 1
+                  CASE PRINT.MARGIN = 1
+                     PRINT.MARGIN = 2
+                  CASE 1
+                     PRINT.MARGIN = 0
+               END CASE
+               IF HIGHER.RNG < 1 THEN HIGHER.RNG = BIG.C
+               GOSUB DISPLAY.QUOTES
+
+            CASE RESP<1,1> = "Goto"
+               PAGE.CHOICE = RESP<1,2>
+               NEW.LINE = (LINES.PER.PAGE * (PAGE.CHOICE - 1)) + 1
+               IF NEW.LINE NE START.LINE THEN
+                  START.LINE = NEW.LINE
+                  IF START.LINE LT 1 THEN START.LINE = 1
+                  GOSUB DISPLAY.QUOTES
+               END
+
+            CASE RESP = 'GUIDE'
+               GOSUB GUIDE.NOTES
+
+         END CASE
+      REPEAT
+
+      RETURN
+************************************************************************
+*****************
+CALL.OFF.QUOTES:
+*****************
+
+      IF DCO.FLG = "Y" THEN
+         FOR I = 1 TO DCOUNT(QTE.LIST.BRN,VM)
+            IF CALLING.PROGRAM = 'SQ.YARD.CALLOFF.CONTROL' THEN
+               IF QTE.YCO.LIST.BRN<1,I> # "Y" THEN
+                  LOCATE QTE.LIST.BRN<1,I> IN BIG.LIST<1> SETTING POS THEN
+                     DEL BIG.LIST<1,POS>
+                     DEL ORIG.LIST<1,POS>
+                  END
+               END
+            END ELSE
+               IF QTE.DCO.LIST.BRN<1,I> # "Y" THEN
+                  LOCATE QTE.LIST.BRN<1,I> IN BIG.LIST<1> SETTING POS THEN
+                     DEL BIG.LIST<1,POS>
+                     DEL ORIG.LIST<1,POS>
+                  END
+               END
+            END
+         NEXT I
+      END
+      BIG.C = DCOUNT(BIG.LIST<1>,VM)
+      RETURN
+
+***************
+DISPLAY.QUOTES:
+***************
+*----- Set up display variables -----
+      IF TPMOD(BIG.C,LINES.PER.PAGE) = 0 THEN
+         TOTAL.PAGE = INT(BIG.C/LINES.PER.PAGE)
+      END ELSE
+         TOTAL.PAGE = INT(BIG.C/LINES.PER.PAGE) + 1
+      END
+
+      LAST.PAGE = (TOTAL.PAGE - 1) * LINES.PER.PAGE + 1
+
+      IF LAST.PAGE = BIG.C + 1 THEN
+         LAST.PAGE = LAST.PAGE - LINES.PER.PAGE
+      END
+
+      IF LAST.PAGE LE 0 THEN
+         LAST.PAGE = 1
+      END
+
+      IF QC.BEEN.IN.BEFORE AND RESP<1,1> # "Goto" AND RESP # "Next" AND RESP # "Prev" AND RESP # "Margin" THEN
+
+         IF QC.PAGE < 1 THEN
+            QC.PAGE = 1
+         END
+         START.LINE = 1+ ((QC.PAGE -1) * LINES.PER.PAGE)
+      END
+
+      IF POPUP.QUOTE.TYPES = "" THEN
+         GOSUB CLEAR.VALUES
+      END
+
+      IF BPB.QUOTE.CONVERSION.PROSPECT # 'Y' THEN
+         CALL TPCRT(0,5,SPACE(6),'','','','','','')
+      END
+
+      IF BIG.C GE 1 THEN
+         PAGE.NO = INT(START.LINE/LINES.PER.PAGE) + 1
+         CRT.VAR = @(69,5):PAGE.NO'L#3' ; CRT CRT.VAR
+         CRT.VAR = @(77,5):TOTAL.PAGE'L#3' ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(69,5):""'R#3' ; CRT CRT.VAR
+         CRT.VAR = @(77,5):""'R#3' ; CRT CRT.VAR
+      END
+
+      W.TXT.LNE = W.GEN.TXT.LNE
+      BEGIN CASE
+
+         CASE PRINT.MARGIN = 2
+
+            W.TXT.LNE = W.TXT.LNE : "Supplier Ref" : SPACE(12)
+            W.TXT.LNE = W.TXT.LNE : "Goods & Haul" : SPACE(2)
+            W.TXT.LNE = W.TXT.LNE : "PO Agrmt" : SPACE(2)
+
+         CASE PRINT.MARGIN = 1
+            IF BPB.QUOTE.CONVERSION.PROSPECT = 'Y' THEN
+               W.TXT.LNE = W.TXT.LNE : "Site Reference" : SPACE(9)
+               W.TXT.LNE = W.TXT.LNE : "Value($)" : SPACE(1): "Rmt.": SPACE(1)
+               W.TXT.LNE = W.TXT.LNE : "QCP" : SPACE(2)
+               BEGIN CASE
+                  CASE COST.LEVEL = 3
+                     W.TXT.LNE = W.TXT.LNE : "PR%" : SPACE(3)
+                  CASE COST.LEVEL = 2
+                     W.TXT.LNE = W.TXT.LNE : "PR%" : SPACE(3)
+                  CASE 1
+                     W.TXT.LNE = W.TXT.LNE : "PR%" : SPACE(3)
+               END CASE
+            END ELSE
+               W.TXT.LNE = W.TXT.LNE : "Site Reference" : SPACE(12)
+               W.TXT.LNE = W.TXT.LNE : "Value($)" : SPACE(2): "Rmt.": SPACE(3)
+               BEGIN CASE
+                  CASE COST.LEVEL = 3
+                     W.TXT.LNE = W.TXT.LNE : "PR%" : SPACE(2)
+                  CASE COST.LEVEL = 2
+                     W.TXT.LNE = W.TXT.LNE : "PR%" : SPACE(2)
+                  CASE 1
+                     W.TXT.LNE = W.TXT.LNE : SPACE(5)
+               END CASE
+            END
+
+         CASE 1
+            IF POPUP.QUOTE.TYPES = "" THEN
+               W.TXT.LNE = W.TXT.LNE : "Site Reference" : SPACE(14)
+               W.TXT.LNE = W.TXT.LNE : "Date Rsd" : SPACE(4)
+               W.TXT.LNE = W.TXT.LNE : "Estmr" : SPACE(3)
+            END ELSE
+               W.TXT.LNE = W.TXT.LNE : "Site Reference" : SPACE(4)
+               W.TXT.LNE = W.TXT.LNE : "Type" : SPACE(6)
+               W.TXT.LNE = W.TXT.LNE : "Date Rsd" : SPACE(4)
+               W.TXT.LNE = W.TXT.LNE : "Estmr" : SPACE(3)
+            END
+
+      END CASE
+
+      W.TXT.LNE = W.TXT.LNE : "S" : NORMAL
+      CRT.VAR = @(0,6) : W.TXT.LNE ; CRT CRT.VAR
+
+      YMIN = 7 ; YMAX = 20
+      CURR.LINE = START.LINE
+
+      FOR DISP.LINE = YMIN TO YMAX
+         PLINE = ""
+         IF CURR.LINE LE HIGHER.RNG THEN
+
+            PLINE = SPACE(1) : CURR.LINE "R%3" : SPACE(1)
+            PLINE = PLINE : BIG.LIST<1,CURR.LINE> "L#7" : SPACE(1)
+            MATREAD QTE.HDR.REC FROM QUOTE.HEADER.FV,TRM.BRN.CODE:"|":BIG.LIST<1,CURR.LINE> ELSE MAT QTE.HDR.REC = ''
+
+            PLINE = PLINE : QH.CUST.NAME "L#16" : SPACE(1)
+
+            BEGIN CASE
+
+               CASE PRINT.MARGIN = 2
+
+                  PLINE = PLINE : QH.DIR.REF 'L#22' : SPACE(2)
+                  IF DCOUNT(QH.DIR.SUPPLIER<1>,@VM) = 1 THEN
+                     PLINE = PLINE : QH.DIR.SUPPLIER 'L#12' : SPACE(2)
+                  END ELSE
+                     PLINE = PLINE : QH.DIR.SUPPLIER<1,1> 'R#5' : SPACE(2) : QH.DIR.SUPPLIER<1,2> 'R#5' : SPACE(2)
+                  END
+                  PLINE = PLINE : QH.PO.AGREEMENT.NO 'L#8' : SPACE(2)
+
+               CASE PRINT.MARGIN = 1
+
+                  DISP.VAL = QH.TOTAL.VALUE 'R0'
+                  IF BPB.QUOTE.CONVERSION.PROSPECT = 'Y' THEN
+                     PLINE = PLINE : QH.SITE.REF 'L#21' : SPACE(2)
+                     PLINE = PLINE : DISP.VAL "R#8" : SPACE(1) : QH.NATIONAL.CREATOR<1,1>'R#4'
+                     PLINE = PLINE : QH.QCP 'R#3' : SPACE(1)
+                     BEGIN CASE
+                        CASE COST.LEVEL = 3
+                           PLINE = PLINE : QH.PR.MRG "R2#7" : SPACE(1)
+                        CASE COST.LEVEL = 2
+                           IF QH.COMPANY.PR.MRG > QH.PR.MRG THEN
+                              PLINE = PLINE : QH.PR.MRG "R2#7" : SPACE(1)
+                           END ELSE
+                              PLINE = PLINE : QH.COMPANY.PR.MRG "R2#5" : SPACE(2)
+                           END
+                        CASE 1
+                           PLINE = PLINE : QH.PR.MRG "R2#7" : SPACE(1)
+                     END CASE
+                  END ELSE
+                     PLINE = PLINE : QH.SITE.REF 'L#24' : SPACE(2)
+                     PLINE = PLINE : DISP.VAL "R#8" : SPACE(2) : QH.NATIONAL.CREATOR<1,1>'R#4'
+                     BEGIN CASE
+                        CASE COST.LEVEL = 3
+                           PLINE = PLINE : QH.PR.MRG "R2#7" : " "
+                        CASE COST.LEVEL = 2
+                           IF QH.COMPANY.PR.MRG > QH.PR.MRG THEN
+                              PLINE = PLINE : QH.PR.MRG "R2#7" : " "
+                           END ELSE
+                              PLINE = PLINE : QH.COMPANY.PR.MRG "R2#7" : " "
+                           END
+                        CASE 1
+                           PLINE = PLINE : SPACE(8)
+                     END CASE
+                  END
+
+               CASE 1
+                  IF POPUP.QUOTE.TYPES # "" THEN
+                     PLINE = PLINE : QH.SITE.REF 'L#18' : SPACE(2)
+                     PLINE = PLINE : QH.QUOTE.TYPE 'L#1' : SPACE(7)
+                     PLINE = PLINE : OCONV(QH.QTE.DATE,"D4/") "R#10" : SPACE(2)
+                     PLINE = PLINE : QH.ESTMTR.ID "L#6" : SPACE(2)
+                  END ELSE
+                     PLINE = PLINE : QH.SITE.REF 'L#26' : SPACE(2)
+                     PLINE = PLINE : OCONV(QH.QTE.DATE,"D4/") "R#10" : SPACE(2)
+                     PLINE = PLINE : QH.ESTMTR.ID "L#6" : SPACE(2)
+                  END
+            END CASE
+            PLINE = PLINE : QH.STATUS "R#1"
+         END ELSE
+            PLINE = STR(' ',80)
+         END
+         CURR.LINE = CURR.LINE + 1
+         CRT.VAR = @(0,DISP.LINE) : EOL : @(0,DISP.LINE) : PLINE ; CRT CRT.VAR:
+      NEXT DISP.LINE
+
+      RETURN
+
+*******************************************
+*--------------
+RETR.LIST.PREP:
+*--------------
+
+      BIG.C = QC.BIG.C
+      BIG.LIST = QC.BIG.LIST
+      QUOTE.NO = SEL.QUOTE
+      DELETED = FALSE
+      QTE.HDR.KEY = TRM.BRN.CODE:"|":QUOTE.NO
+      MATREAD QTE.HDR.REC FROM QUOTE.HEADER.FV,QTE.HDR.KEY THEN
+         IF BPB.QUOTE.CONVERSION.PROSPECT = 'Y' THEN
+            IF (QC.QCP <> '') AND (QH.QCP <> QC.QCP) THEN
+               LOCATE QUOTE.NO IN BIG.LIST<1> SETTING POS THEN
+                  DEL BIG.LIST<1,POS>
+                  DELETED = TRUE
+                  BIG.C = BIG.C - 1
+               END
+            END
+         END
+
+         IF NOT(DELETED) THEN
+
+            IF QC.SITE.REF <> '' THEN
+               I = 0
+               FINISHED = 0
+               LOOP WHILE NOT(FINISHED)
+                  I = I + 1
+                  IF (QC.SITE.REF<I> <> '') AND (QC.SITE.REF<I> <> FIELD(QH.SITE.REF,'/',I,1)) THEN
+                     LOCATE QUOTE.NO IN BIG.LIST<1> SETTING POS THEN
+                        DEL BIG.LIST<1,POS>
+                        BIG.C = BIG.C - 1
+                        FINISHED = TRUE
+                     END
+                  END
+                  IF I = 3 THEN FINISHED = TRUE
+               REPEAT
+            END
+
+         END
+
+      END
+      HIGHER.RNG = BIG.C
+      CRT.VAR = @(0,0):EOL ; CRT CRT.VAR
+      CRT.VAR = @(0,0):SCREENS.1.PARTS<1>:@(1,0):EXT.TODAY:TOP.RIGHT ; CRT CRT.VAR:
+
+      FOR REDRAW.LINES = 1 TO 6
+         CRT.VAR = @(0,REDRAW.LINES):EOL ; CRT CRT.VAR
+         CRT.VAR = @(0,REDRAW.LINES):SCREENS.1.PARTS<REDRAW.LINES+1> ; CRT CRT.VAR
+      NEXT REDRAW.LINES
+      IF QC.CLOSED.ENQ THEN
+         CRT.VAR = @(79,21):NORMAL ; CRT CRT.VAR
+         CRT.VAR = @(0,21):TCREV:"              < < <  C L O S E D   Q U O T E   E N Q U I R Y  > > > " ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(79,21): NORMAL :@(0,21): ULINE ; CRT CRT.VAR:
+      END
+
+      GOSUB FILL.HEADER
+
+      RETURN
+*********************************************************************************
+************
+FILL.HEADER:
+************
+      CRT.VAR = @(11,1):QC.QUOTE.NO'L#18' ; CRT CRT.VAR
+      IF QC.TCC.NO # "" THEN
+         CRT.VAR = @(40,1):QC.CUSTOMER.NO:'/':QC.TCC.NO:" ":QC.CUST.NAME 'L#25' ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(40,1):QC.CUSTOMER.NO:" ":QC.CUST.NAME 'L#30' ; CRT CRT.VAR
+      END
+      CRT.VAR = @(11,2):QC.SITE.REF<1> ; CRT CRT.VAR
+      CRT.VAR = @(32,2):QC.SITE.REF<2> ; CRT CRT.VAR
+      CRT.VAR = @(53,2):QC.SITE.REF<3> ; CRT CRT.VAR
+
+      IF QC.REP THEN
+         CRT.VAR = @(11,3):QC.REP'L#6' ; CRT CRT.VAR
+      END ELSE
+         CRT.VAR = @(11,3):QC.ESTIMATOR'L#6' ; CRT CRT.VAR
+      END
+
+      CRT.VAR = @(29,3):QC.PRODUCT"L#7" ; CRT CRT.VAR
+      CRT.VAR = @(36,3):QC.PROD.DESC'L#40' ; CRT CRT.VAR
+      CRT.VAR = @(11,4):QC.SUPP.REF'L#22' ; CRT CRT.VAR
+      CRT.VAR = @(45,4):QC.SUPP.CODE'L#5' ; CRT CRT.VAR
+      CRT.VAR = @(57,4):QC.FROM.DATE'D2/''L#8' ; CRT CRT.VAR
+      CRT.VAR = @(70,4):QC.TO.DATE'D2/''L#8' ; CRT CRT.VAR
+      CRT.VAR = @(7,5):QC.QCP ; CRT CRT.VAR
+
+      IF QC.QTYPE # '' THEN
+         CRT.VAR = @(30,5):QC.QTYPE:" ":QC.QTYPE.DESC 'L#25' ; CRT CRT.VAR
+      END
+
+      RETURN
+******************************************
+**********************
+CALL.PR.SET.OF.DRIVER:
+**********************
+
+      PROD.DESC = PRODUCT
+      PR.START.BOX = 8
+      PR.END.BOX = 20
+      CRTBUFF = ""
+      FOR I = PR.START.BOX TO PR.END.BOX
+         CRTBUFF := @(0,I):EOL
+      NEXT I
+      CRT CRTBUFF:
+      PR.COL.INP = 29
+      PR.ROW.INP = 3
+      PR.CALLED.FROM = "SQ.LINE.MAINT"   ; * its not, but i'm not going to
+*                                          change PR
+      IF PROD.DESC = '/S' THEN PROD.DESC = PR.REQUIRED.SEL.CRITERIA
+      PR.REQUIRED.SEL.CRITERIA = PROD.DESC
+      PR.ALLOW.BRN.STOCK = "Y"
+      PR.ALLOW.EXCL.SELL = "Y"
+      PR.ALLOW.KEYWORDS = "Y"
+      PR.ALLOW.DRILL.DOWN = "Y"
+      DISPMSG = "Calling PRODUCT RETRIEVAL using : ":PR.REQUIRED.SEL.CRITERIA
+      CRT.VAR = @(0,23):EOL:FMT(DISPMSG,"ML#78") ; CRT CRT.VAR:
+      CALL PR.SET.OF.DRIVER
+      CRTBUFF = ""
+      FOR I = PR.START.BOX TO PR.END.BOX
+         CRTBUFF := @(0,I) : EOL
+      NEXT I
+      CRT CRTBUFF:
+      RETURN
+
+**************************************************************************
+SELECT.SHAREHOLDER:
+
+      READV BRANCH.BRAND FROM BRN.DETAIL.FV,TRM.BRN.CODE,65 THEN
+         BRANCH.BRAND = BRANCH.BRAND[2,1]
+      END ELSE
+         BRANCH.BRAND = 'T'
+      END
+
+      LOCATE BRANCH.BRAND IN TEMP.CUST.XREF.REC<6> SETTING MXP THEN
+         CUST.NO = TEMP.CUST.XREF.REC<2,MXP>
+      END ELSE
+         CALL ERR('CANNOT LOCATE CASH CUSTOMER FOR THIS BRANCH BRAND','')
+         CUST.NO = ''
+      END
+
+      RETURN
+
+**************************************************************************
+SELECT.CARDHOLDER:
+
+      CCARD.CUST.LIST = ''
+      CTR = 1
+      READV BRANCH.BRAND FROM BRN.DETAIL.FV,TRM.BRN.CODE,65 THEN
+         BRANCH.BRAND = BRANCH.BRAND[2,1]
+      END ELSE
+         BRANCH.BRAND = 'T'
+      END
+      LOOP WHILE CUST.NO<1,CTR>
+         READV TMP.BRAND FROM POS.CUSTOMER.FV,CUST.NO<1,CTR>,65 ELSE TMP.BRAND = 'T'
+         IF TMP.BRAND = BRANCH.BRAND THEN CCARD.CUST.LIST<1,-1> = CUST.NO<1,CTR>
+         CTR += 1
+      REPEAT
+      BEGIN CASE
+         CASE DCOUNT(CCARD.CUST.LIST,VM) = 0
+            CALL ERR('THERE ARE NO CUSTOMERS SETUP FOR THIS CARD/BRAND COMBINATION','')
+            CUST.NO = ''
+         CASE DCOUNT(CCARD.CUST.LIST,VM) = 1
+            CUST.NO = CCARD.CUST.LIST
+            VALID = 1
+         CASE 1
+            CRT.VAR = @(10,8):'Please select the required customer from the list.' ; CRT CRT.VAR
+            HDR = 'Card Number          Cardholder'
+            FRED = ''
+            CTL = ''
+            CALL DSPLY.SCAN.MV.ATT1(10,10,7,CCARD.CUST.LIST,FRED,POS.CUSTOMER.FV,1,CTL,'L#20','L#30',HDR,SY.PARAMS.FV,TERMWORK.FV)
+            FOR ZZZ = 10 TO 20
+               CRT.VAR = @(0,ZZZ):CLEOL ; CRT CRT.VAR
+            NEXT ZZZ
+            IF CTL THEN
+               CUST.NO = ''
+               CUSTOMER.NO = ''
+               VALID = 0
+            END ELSE
+               CUST.NO = FRED
+               VALID = 1
+            END
+      END CASE
+      RETURN
+
+**************************************************************************
+************
+GUIDE.NOTES:
+************
+
+      READ GUIDE.NOTES FROM SY.PARAMS.FV,'REMOTE.DELIV.GUIDE' ELSE CALL ERR('CANNOT READ GUIDANCE NOTES','')
+      CALL DSPLY.BOX(0,1,80,21,'Y',SY.PARAMS.FV,TERMWORK.FV)
+      CALL DISPLAY.HELP(1,2,79,18,GUIDE.NOTES,66,52,0,1,0)
+
+      CRT.VAR = SCREEN1:@(1,0):TODAY:TOP.RIGHT ; CRT CRT.VAR:
+
+      GOSUB FILL.HEADER
+      GOSUB DISPLAY.QUOTES
+
+      RETURN
+
+**************************************************************************
+****************************************
+      INCLUDE INCLUDES TRANS.BOUNDS
+****************************************
+   END
